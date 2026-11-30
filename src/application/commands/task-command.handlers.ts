@@ -1,0 +1,200 @@
+import { requireActive } from '../../domain/project/project';
+import {
+  canAssignTask,
+  canManageProject,
+  isParticipant,
+} from '../../domain/project/project-access';
+import type { Task } from '../../domain/task/task';
+import { changeTaskStatus } from '../../domain/task/task-status';
+import type {
+  Clock,
+  IdGenerator,
+  ProjectRepository,
+  TaskRepository,
+} from '../ports/resource.ports';
+import {
+  checkVersion,
+  fail,
+  isDuplicate,
+  loadProject,
+  loadTask,
+  requireManager,
+  requireTaskEditor,
+  requireUnusedOrLive,
+  saveTask,
+} from '../resource-support';
+import { taskView } from '../resource-view';
+
+import {
+  AssignTaskCommand,
+  ChangeTaskStatusCommand,
+  CreateTaskCommand,
+  DeleteTaskCommand,
+  UpdateTaskCommand,
+} from './task.commands';
+export class CreateTaskHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+  async execute({ actor, projectId, input, key }: CreateTaskCommand) {
+    if (key) {
+      const existing = await this.tasks.findByIdempotency(actor.userId, key);
+      if (existing) {
+        requireUnusedOrLive(existing);
+        const owner = await loadProject(
+          this.projects,
+          existing.projectId,
+          actor,
+        );
+        return taskView(existing, owner);
+      }
+    }
+    const project = await loadProject(this.projects, projectId, actor);
+    requireActive(project);
+    if (!canManageProject(actor, project) && !isParticipant(actor, project))
+      return fail('FORBIDDEN', 'Project participation required');
+    if (
+      input.assigneeId &&
+      !isParticipant(
+        { userId: input.assigneeId, permissions: new Set() },
+        project,
+      )
+    )
+      fail('INVALID_ASSIGNEE', 'Assignee must be a participant');
+    if (
+      !canManageProject(actor, project) &&
+      input.assigneeId &&
+      input.assigneeId !== actor.userId
+    )
+      fail('FORBIDDEN', 'Cannot assign another user');
+    const now = this.clock.now();
+    const task: Task = {
+      ...input,
+      id: this.ids.next(),
+      projectId,
+      number: await this.tasks.nextNumber(projectId),
+      status: 'todo',
+      priority: input.priority ?? 'medium',
+      assigneeId: input.assigneeId ?? null,
+      reporterId: actor.userId,
+      labels: input.labels ?? [],
+      createdBy: actor.userId,
+      ...(key ? { idempotencyKey: key } : {}),
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      deletedAt: null,
+    };
+    try {
+      await this.tasks.create(task);
+    } catch (error) {
+      if (!isDuplicate(error) || !key) throw error;
+      const existing = await this.tasks.findByIdempotency(actor.userId, key);
+      if (!existing) throw error;
+      requireUnusedOrLive(existing);
+      const owner = await loadProject(this.projects, existing.projectId, actor);
+      return taskView(existing, owner);
+    }
+    return taskView(task, project);
+  }
+}
+
+export class UpdateTaskHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id, input }: UpdateTaskCommand) {
+    const { task, project } = await loadTask(
+      this.projects,
+      this.tasks,
+      id,
+      actor,
+    );
+    requireActive(project);
+    requireTaskEditor(actor, project, task);
+    checkVersion(task.version, input.version);
+    const { version, ...patch } = input;
+    Object.assign(task, patch);
+    await saveTask(this.tasks, this.clock, task, version);
+    return taskView(task, project);
+  }
+}
+
+export class ChangeTaskStatusHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id, status, version }: ChangeTaskStatusCommand) {
+    const { task, project } = await loadTask(
+      this.projects,
+      this.tasks,
+      id,
+      actor,
+    );
+    requireActive(project);
+    requireTaskEditor(actor, project, task);
+    checkVersion(task.version, version);
+    if (
+      !changeTaskStatus(task.status, status, canManageProject(actor, project))
+    )
+      return taskView(task, project);
+    task.status = status;
+    await saveTask(this.tasks, this.clock, task, version);
+    return taskView(task, project);
+  }
+}
+
+export class AssignTaskHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id, assigneeId }: AssignTaskCommand) {
+    const { task, project } = await loadTask(
+      this.projects,
+      this.tasks,
+      id,
+      actor,
+    );
+    requireActive(project);
+    if (
+      assigneeId !== null &&
+      !isParticipant({ userId: assigneeId, permissions: new Set() }, project)
+    )
+      fail('INVALID_ASSIGNEE', 'Assignee must be a participant');
+    if (!canAssignTask(actor, project, task.assigneeId, assigneeId))
+      fail('FORBIDDEN', 'Cannot change assignee');
+    task.assigneeId = assigneeId;
+    await saveTask(this.tasks, this.clock, task);
+    return taskView(task, project);
+  }
+}
+
+export class DeleteTaskHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id }: DeleteTaskCommand) {
+    const { task, project } = await loadTask(
+      this.projects,
+      this.tasks,
+      id,
+      actor,
+    );
+    requireActive(project);
+    requireManager(actor, project);
+    task.deletedAt = this.clock.now();
+    await saveTask(this.tasks, this.clock, task);
+    return null;
+  }
+}

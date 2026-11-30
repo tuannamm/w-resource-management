@@ -1,0 +1,155 @@
+import type { Project } from '../../domain/project/project';
+import { requireActive, setManager } from '../../domain/project/project';
+import type {
+  Clock,
+  IdGenerator,
+  ProjectRepository,
+} from '../ports/resource.ports';
+import {
+  checkDates,
+  checkVersion,
+  fail,
+  isDuplicate,
+  loadProject,
+  requireManager,
+  requireUnusedOrLive,
+  saveProject,
+} from '../resource-support';
+import { projectView } from '../resource-view';
+
+import {
+  ArchiveProjectCommand,
+  CreateProjectCommand,
+  DeleteProjectCommand,
+  RestoreProjectCommand,
+  SetProjectManagerCommand,
+  UpdateProjectCommand,
+} from './project.commands';
+export class CreateProjectHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly clock: Clock,
+    private readonly ids: IdGenerator,
+  ) {}
+  async execute({ actor, input, idempotencyKey }: CreateProjectCommand) {
+    if (idempotencyKey) {
+      const existing = await this.projects.findByIdempotency(
+        actor.userId,
+        idempotencyKey,
+      );
+      if (existing) return projectView(requireUnusedOrLive(existing), actor);
+    }
+    checkDates(input.startDate, input.endDate);
+    const now = this.clock.now();
+    const project: Project = {
+      ...input,
+      id: this.ids.next(),
+      status: 'active',
+      managerAssignedBy: actor.userId,
+      managerAssignedAt: now,
+      members: [],
+      createdBy: actor.userId,
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      deletedAt: null,
+    };
+    try {
+      await this.projects.create(project);
+    } catch (error) {
+      if (!isDuplicate(error)) throw error;
+      if (idempotencyKey) {
+        const existing = await this.projects.findByIdempotency(
+          actor.userId,
+          idempotencyKey,
+        );
+        if (existing) return projectView(requireUnusedOrLive(existing), actor);
+      }
+      return fail('PROJECT_KEY_CONFLICT', 'Project key already exists');
+    }
+    return projectView(project, actor);
+  }
+}
+
+export class UpdateProjectHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id, input }: UpdateProjectCommand) {
+    const project = await loadProject(this.projects, id, actor);
+    requireManager(actor, project);
+    requireActive(project);
+    checkVersion(project.version, input.version);
+    const { version, ...patch } = input;
+    checkDates(
+      patch.startDate ?? project.startDate,
+      patch.endDate ?? project.endDate,
+    );
+    Object.assign(project, patch);
+    await saveProject(this.projects, this.clock, project, version);
+    return projectView(project, actor);
+  }
+}
+
+export class ArchiveProjectHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id }: ArchiveProjectCommand) {
+    const status = 'archived';
+    const project = await loadProject(this.projects, id, actor);
+    if (project.status === status)
+      fail('PROJECT_ARCHIVED', 'Invalid project status');
+    project.status = status;
+    await saveProject(this.projects, this.clock, project);
+    return projectView(project, actor);
+  }
+}
+
+export class RestoreProjectHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id }: RestoreProjectCommand) {
+    const status = 'active';
+    const project = await loadProject(this.projects, id, actor);
+    if (project.status === status)
+      fail('PROJECT_NOT_ARCHIVED', 'Invalid project status');
+    project.status = status;
+    await saveProject(this.projects, this.clock, project);
+    return projectView(project, actor);
+  }
+}
+
+export class DeleteProjectHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id }: DeleteProjectCommand) {
+    const project = await loadProject(this.projects, id, actor);
+    if (project.status !== 'archived')
+      fail('PROJECT_NOT_ARCHIVED', 'Project must be archived');
+    project.deletedAt = this.clock.now();
+    await saveProject(this.projects, this.clock, project);
+    return null;
+  }
+}
+
+export class SetProjectManagerHandler {
+  constructor(
+    private readonly projects: ProjectRepository,
+    private readonly clock: Clock,
+  ) {}
+  async execute({ actor, id, userId }: SetProjectManagerCommand) {
+    const project = await loadProject(this.projects, id, actor);
+    if (!setManager(project, userId, actor.userId, this.clock.now()))
+      return projectView(project, actor);
+    await saveProject(this.projects, this.clock, project);
+    return projectView(project, actor);
+  }
+}
