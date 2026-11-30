@@ -18,6 +18,9 @@
     },
     {
       "path": "../lib-infrastructure/libs/core/tsconfig.lib.json"
+    },
+    {
+      "path": "../lib-infrastructure/libs/gateway-rpc/tsconfig.lib.json"
     }
   ]
 }

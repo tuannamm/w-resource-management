@@ -1,6 +1,6 @@
 import { TIME_TRACKING_DOMAIN_STATUS } from '../time-tracking/domain-status';
 import { DatabaseError } from '@lib-infrastructure/database';
-import { Logger, type ArgumentsHost } from '@nestjs/common';
+import { type ArgumentsHost } from '@nestjs/common';
 import { firstValueFrom } from 'rxjs';
 import { ApplicationError } from '../../../application/errors/application-error';
 import { DomainError } from '../../../domain/errors/domain-error';
@@ -15,7 +15,7 @@ describe('resource RPC errors', () => {
       code: 'INVALID_PROJECT',
       message: 'Invalid project',
     });
-    expect(rpcError(new DomainError('toString', 'Invalid')).statusCode).toBe(
+    expect(rpcError(new DomainError('toString', 'Invalid'))?.statusCode).toBe(
       400,
     );
   });
@@ -60,18 +60,14 @@ describe('resource RPC errors', () => {
     });
   });
 
-  it('does not reveal unexpected error messages', () => {
-    expect(rpcError(new Error('secret'))).toEqual({
-      statusCode: 500,
-      code: 'INTERNAL_ERROR',
-      message: 'Internal resource service error',
-    });
+  it('does not map unexpected errors', () => {
+    expect(rpcError(new Error('secret'))).toBeUndefined();
   });
 
   it('returns the mapped error through the RPC filter', async () => {
-    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    jest.spyOn(console, 'warn').mockImplementation();
     const host = {
-      switchToRpc: () => ({ getData: () => ({}) }),
+      switchToRpc: () => ({ getData: () => ({}), getContext: () => ({}) }),
     } as unknown as ArgumentsHost;
     await expect(
       firstValueFrom(

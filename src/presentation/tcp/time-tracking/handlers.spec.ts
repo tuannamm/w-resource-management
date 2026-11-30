@@ -18,7 +18,7 @@ import {
   NestSubmitTimesheetHandler,
   NestApproveTimesheetHandler,
 } from './handlers';
-import { timeTrackingRpcError } from './error.filter';
+import { rpcError as timeTrackingRpcError } from '../filters/resource-error.filter';
 import { Test } from '@nestjs/testing';
 import { CommandBus, CqrsModule } from '@nestjs/cqrs';
 import {
@@ -29,7 +29,6 @@ import {
 } from '../../../application/time-tracking/ports';
 import { TIME_TRACKING_HANDLERS } from './handlers';
 import { DomainError } from '../../../domain/errors/domain-error';
-import { actorOf } from '../dto/actor.mapper';
 it('Nest adapters inherit application behavior and receive ports directly', async () => {
   const repo = new FakeRepository();
   const facts = new FakeFacts();
@@ -86,21 +85,6 @@ it.each([
     ),
   ).toMatchObject({ code, statusCode });
 });
-it('maps unauthenticated callers to 401', () => {
-  try {
-    actorOf({
-      params: {},
-      query: {},
-      meta: { requestId: 'r', operationId: 'x', project: 'p' },
-    });
-  } catch (error) {
-    expect(timeTrackingRpcError(error)).toMatchObject({
-      code: 'UNAUTHENTICATED',
-      statusCode: 401,
-    });
-  }
-});
-
 it('registers inherited execute methods on the Nest command bus with port tokens', async () => {
   const module = await Test.createTestingModule({
     imports: [CqrsModule.forRoot()],

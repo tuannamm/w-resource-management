@@ -23,11 +23,13 @@ import { ProjectController } from './presentation/tcp/project.controller';
 import { ResourceController } from './presentation/tcp/resource.controller';
 import { TaskController } from './presentation/tcp/task.controller';
 
+import { ResourceGatewayRpcModule } from './presentation/tcp/gateway-rpc.module';
 import { TimeTrackingModule } from './time-tracking.module';
 
 @Module({
   imports: [
     CqrsModule.forRoot(),
+    ResourceGatewayRpcModule,
     ConfigModule.forRoot({
       isGlobal: true,
       cache: true,

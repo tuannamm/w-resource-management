@@ -13,7 +13,8 @@ import {
   ValidateIf,
 } from 'class-validator';
 import { PageDto } from './page.dto';
-import { date, optional, priorities, statuses } from './validation';
+import { IsIsoDate as date, OptionalField as optional } from '@lib-infrastructure/gateway-rpc/worker';
+import { priorities, statuses } from './constants';
 export class TaskCreateDto {
   @IsString() @MinLength(1) @MaxLength(200) title: string;
   @optional() @IsString() @MaxLength(2000) description?: string;

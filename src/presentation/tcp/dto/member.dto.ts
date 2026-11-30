@@ -1,5 +1,5 @@
 import { IsUUID } from 'class-validator';
-import { optional } from './validation';
+import { OptionalField as optional } from '@lib-infrastructure/gateway-rpc/worker';
 export class UserDto {
   @IsUUID('4') userId: string;
 }

@@ -1,14 +1,11 @@
 import { DatabaseError } from '@lib-infrastructure/database';
 import {
-  Catch,
-  Logger,
-  type ArgumentsHost,
-  type ExceptionFilter,
-} from '@nestjs/common';
-import { throwError } from 'rxjs';
+  createGatewayErrorFilter,
+  statusFromTable,
+} from '@lib-infrastructure/gateway-rpc/worker';
 import { ApplicationError } from '../../../application/errors/application-error';
 import { DomainError } from '../../../domain/errors/domain-error';
-import type { GatewayRpcError } from '../contracts/gateway.contracts';
+import type { GatewayRpcError } from '@lib-infrastructure/gateway-rpc';
 
 import { TIME_TRACKING_DOMAIN_STATUS } from '../time-tracking/domain-status';
 
@@ -35,12 +32,10 @@ const APPLICATION_STATUS: Record<ApplicationError['code'], number> = {
   DEPENDENCY_UNAVAILABLE: 503,
 };
 
-export function rpcError(error: unknown): GatewayRpcError {
+export function rpcError(error: unknown): GatewayRpcError | undefined {
   if (error instanceof DomainError)
     return {
-      statusCode: Object.hasOwn(DOMAIN_STATUS, error.code)
-        ? DOMAIN_STATUS[error.code]
-        : 400,
+      statusCode: statusFromTable(DOMAIN_STATUS, 400)(error.code),
       code: error.code,
       message: error.message,
       ...(error.details ? { details: error.details } : {}),
@@ -49,32 +44,15 @@ export function rpcError(error: unknown): GatewayRpcError {
     return { statusCode: 503, code: error.code, message: error.message };
   if (error instanceof ApplicationError)
     return {
-      statusCode: APPLICATION_STATUS[error.code],
+      statusCode: statusFromTable(APPLICATION_STATUS)(error.code),
       code: error.code,
       message: error.message,
       ...(error.details ? { details: error.details } : {}),
     };
-  return {
-    statusCode: 500,
-    code: 'INTERNAL_ERROR',
-    message: 'Internal resource service error',
-  };
+  return undefined;
 }
 
-@Catch()
-export class ResourceErrorFilter implements ExceptionFilter {
-  private readonly logger = new Logger('Resource');
-  catch(error: unknown, host: ArgumentsHost) {
-    const request = host.switchToRpc().getData();
-    const payload = rpcError(error);
-    this.logger.warn(
-      JSON.stringify({
-        requestId: request?.meta?.requestId,
-        actor: request?.user?.sub,
-        operation: request?.meta?.operationId,
-        result: payload.code,
-      }),
-    );
-    return throwError(() => payload);
-  }
-}
+export const ResourceErrorFilter = createGatewayErrorFilter({
+  service: 'resource service',
+  map: rpcError,
+});

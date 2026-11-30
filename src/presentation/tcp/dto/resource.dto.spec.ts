@@ -5,7 +5,7 @@ import {
   ProjectQueryDto,
 } from './project.dto';
 import { AssigneeDto, TaskCreateDto, TaskPatchDto } from './task.dto';
-import { parse } from './validation';
+import { parseGatewayInput as parse } from '@lib-infrastructure/gateway-rpc/worker';
 
 const userId = 'f15f2764-9776-4f15-a4b2-5c2fc6f19b18';
 describe('resource DTO validation', () => {
@@ -45,22 +45,72 @@ describe('resource DTO validation', () => {
       expect.objectContaining({ code: 'VALIDATION_ERROR' }),
     );
   });
-  it('validates real dates, bounds and UUIDs', () => {
+  const validProject = {
+    key: 'PM',
+    name: 'Project',
+    managerId: userId,
+    startDate: '2026-02-28',
+  };
+  const validTask = {
+    title: 'Task',
+    estimateMinutes: 100000,
+    labels: ['backend'],
+  };
+
+  it.each([
+    ['startDate', { startDate: '2026-02-30' }],
+    ['key', { key: 'p' }],
+    ['name', { name: '' }],
+    ['managerId', { managerId: 'x' }],
+  ] as const)(
+    'rejects invalid project %s independently',
+    (field, override) => {
+      expect(() =>
+        parse(ProjectCreateDto, { ...validProject, ...override }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'VALIDATION_ERROR',
+          details: { fields: [field] },
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ['estimateMinutes', { estimateMinutes: 100001 }],
+    ['labels', { labels: [''] }],
+  ] as const)('rejects invalid task %s independently', (field, override) => {
     expect(() =>
+      parse(TaskCreateDto, { ...validTask, ...override }),
+    ).toThrow(
+      expect.objectContaining({
+        code: 'VALIDATION_ERROR',
+        details: { fields: [field] },
+      }),
+    );
+  });
+
+  it('accepts valid boundary project and task inputs', () => {
+    expect(
       parse(ProjectCreateDto, {
-        key: 'p',
-        name: '',
-        managerId: 'x',
-        startDate: '2026-02-30',
+        key: 'PM12345678',
+        name: 'a'.repeat(100),
+        managerId: userId,
+        startDate: '2024-02-29',
+        endDate: '2026-12-31',
       }),
-    ).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
-    expect(() =>
+    ).toMatchObject({
+      key: 'PM12345678',
+      startDate: '2024-02-29',
+      endDate: '2026-12-31',
+    });
+    expect(
       parse(TaskCreateDto, {
-        title: 'x',
-        estimateMinutes: 100001,
-        labels: [''],
+        title: 't'.repeat(200),
+        estimateMinutes: 100000,
+        labels: Array.from({ length: 10 }, (_, i) => `l${i}_${'x'.repeat(27)}`),
       }),
-    ).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
+    ).toMatchObject({ estimateMinutes: 100000 });
     expect(parse(TaskPatchDto, { labels: [] }).labels).toEqual([]);
   });
   it('requires assigneeId but accepts null to unassign', () => {

@@ -1,6 +1,12 @@
 import { Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
-import { MessagePattern, Payload } from '@nestjs/microservices';
+import { MessagePattern } from '@nestjs/microservices';
+import {
+  GatewayInput,
+  CurrentActor,
+  IdempotencyKey,
+} from '@lib-infrastructure/gateway-rpc/worker';
+import type { GatewayActor } from '@lib-infrastructure/gateway-rpc';
 import {
   AssignTaskCommand,
   ChangeTaskStatusCommand,
@@ -13,17 +19,16 @@ import {
   ListMyTasksQuery,
   ListTasksQuery,
 } from '../../application/queries/task.queries';
-import type { GatewayRequest } from './contracts/gateway.contracts';
-import { actorOf } from './dto/actor.mapper';
 import {
-  AssigneeDto,
-  MyTaskQueryDto,
-  TaskCreateDto,
-  TaskPatchDto,
-  TaskQueryDto,
-  TaskStatusDto,
-} from './dto/task.dto';
-import { param, parse } from './dto/validation';
+  ListTasksInput,
+  ListMyTasksInput,
+  CreateTaskInput,
+  GetTaskInput,
+  UpdateTaskInput,
+  ChangeTaskStatusInput,
+  AssignTaskInput,
+  DeleteTaskInput,
+} from './dto/inputs';
 import { ResourceErrorFilter } from './filters/resource-error.filter';
 @Controller()
 @UseFilters(ResourceErrorFilter)
@@ -34,100 +39,73 @@ export class TaskController {
   ) {}
   @MessagePattern('resource.tasks.list')
   listTasks(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(ListTasksInput) input: ListTasksInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
-    return this.queries.execute(
-      new ListTasksQuery(
-        actorOf(req),
-        param(req, 'projectId'),
-        parse(TaskQueryDto, req.query ?? {}),
-      ),
-    );
+    const { projectId, ...body } = input;
+    return this.queries.execute(new ListTasksQuery(actor, projectId, body));
   }
   @MessagePattern('resource.tasks.listMine')
   listMyTasks(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(ListMyTasksInput) input: ListMyTasksInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
-    return this.queries.execute(
-      new ListMyTasksQuery(
-        actorOf(req),
-        parse(MyTaskQueryDto, req.query ?? {}),
-      ),
-    );
+    return this.queries.execute(new ListMyTasksQuery(actor, input));
   }
   @MessagePattern('resource.tasks.create')
   createTask(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(CreateTaskInput) input: CreateTaskInput,
+    @CurrentActor() actor: GatewayActor,
+    @IdempotencyKey() key: string | undefined,
   ) {
+    const { projectId, ...body } = input;
     return this.commands.execute(
-      new CreateTaskCommand(
-        actorOf(req),
-        param(req, 'projectId'),
-        parse(TaskCreateDto, req.body),
-        req.meta?.idempotencyKey,
-      ),
+      new CreateTaskCommand(actor, projectId, body, key),
     );
   }
   @MessagePattern('resource.tasks.get')
   getTask(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(GetTaskInput) input: GetTaskInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
-    return this.queries.execute(
-      new GetTaskQuery(actorOf(req), param(req, 'taskId')),
-    );
+    return this.queries.execute(new GetTaskQuery(actor, input.taskId));
   }
   @MessagePattern('resource.tasks.update')
   updateTask(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(UpdateTaskInput) input: UpdateTaskInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
-    return this.commands.execute(
-      new UpdateTaskCommand(
-        actorOf(req),
-        param(req, 'taskId'),
-        parse(TaskPatchDto, req.body),
-      ),
-    );
+    const { taskId, ...body } = input;
+    return this.commands.execute(new UpdateTaskCommand(actor, taskId, body));
   }
   @MessagePattern('resource.tasks.changeStatus')
   status(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(ChangeTaskStatusInput) input: ChangeTaskStatusInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
-    const body = parse(TaskStatusDto, req.body);
     return this.commands.execute(
       new ChangeTaskStatusCommand(
-        actorOf(req),
-        param(req, 'taskId'),
-        body.status,
-        body.version,
+        actor,
+        input.taskId,
+        input.status,
+        input.version,
       ),
     );
   }
   @MessagePattern('resource.tasks.assign')
   assign(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(AssignTaskInput) input: AssignTaskInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
-      new AssignTaskCommand(
-        actorOf(req),
-        param(req, 'taskId'),
-        parse(AssigneeDto, req.body).assigneeId,
-      ),
+      new AssignTaskCommand(actor, input.taskId, input.assigneeId),
     );
   }
   @MessagePattern('resource.tasks.delete')
   deleteTask(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(DeleteTaskInput) input: DeleteTaskInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
-    return this.commands.execute(
-      new DeleteTaskCommand(actorOf(req), param(req, 'taskId')),
-    );
+    return this.commands.execute(new DeleteTaskCommand(actor, input.taskId));
   }
 }

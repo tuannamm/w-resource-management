@@ -1,6 +1,12 @@
 import { Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
-import { MessagePattern, Payload } from '@nestjs/microservices';
+import { MessagePattern } from '@nestjs/microservices';
+import {
+  GatewayInput,
+  CurrentActor,
+  IdempotencyKey,
+} from '@lib-infrastructure/gateway-rpc/worker';
+import type { GatewayActor } from '@lib-infrastructure/gateway-rpc';
 import {
   ArchiveProjectCommand,
   CreateProjectCommand,
@@ -13,15 +19,16 @@ import {
   GetProjectQuery,
   ListProjectsQuery,
 } from '../../application/queries/project.queries';
-import type { GatewayRequest } from './contracts/gateway.contracts';
-import { actorOf } from './dto/actor.mapper';
-import { UserDto } from './dto/member.dto';
 import {
-  ProjectCreateDto,
-  ProjectPatchDto,
-  ProjectQueryDto,
-} from './dto/project.dto';
-import { param, parse } from './dto/validation';
+  ListProjectsInput,
+  CreateProjectInput,
+  GetProjectInput,
+  UpdateProjectInput,
+  ArchiveProjectInput,
+  RestoreProjectInput,
+  DeleteProjectInput,
+  SetProjectManagerInput,
+} from './dto/inputs';
 import { ResourceErrorFilter } from './filters/resource-error.filter';
 @Controller()
 @UseFilters(ResourceErrorFilter)
@@ -32,89 +39,70 @@ export class ProjectController {
   ) {}
   @MessagePattern('resource.projects.list')
   listProjects(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(ListProjectsInput) input: ListProjectsInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
-    return this.queries.execute(
-      new ListProjectsQuery(
-        actorOf(req),
-        parse(ProjectQueryDto, req.query ?? {}),
-      ),
-    );
+    return this.queries.execute(new ListProjectsQuery(actor, input));
   }
   @MessagePattern('resource.projects.create')
   createProject(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(CreateProjectInput) input: CreateProjectInput,
+    @CurrentActor() actor: GatewayActor,
+    @IdempotencyKey() key: string | undefined,
   ) {
-    return this.commands.execute(
-      new CreateProjectCommand(
-        actorOf(req),
-        parse(ProjectCreateDto, req.body),
-        req.meta?.idempotencyKey,
-      ),
-    );
+    return this.commands.execute(new CreateProjectCommand(actor, input, key));
   }
   @MessagePattern('resource.projects.get')
   getProject(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(GetProjectInput) input: GetProjectInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
-    return this.queries.execute(
-      new GetProjectQuery(actorOf(req), param(req, 'projectId')),
-    );
+    return this.queries.execute(new GetProjectQuery(actor, input.projectId));
   }
   @MessagePattern('resource.projects.update')
   updateProject(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(UpdateProjectInput) input: UpdateProjectInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
+    const { projectId, ...body } = input;
     return this.commands.execute(
-      new UpdateProjectCommand(
-        actorOf(req),
-        param(req, 'projectId'),
-        parse(ProjectPatchDto, req.body),
-      ),
+      new UpdateProjectCommand(actor, projectId, body),
     );
   }
   @MessagePattern('resource.projects.archive')
   archive(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(ArchiveProjectInput) input: ArchiveProjectInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
-      new ArchiveProjectCommand(actorOf(req), param(req, 'projectId')),
+      new ArchiveProjectCommand(actor, input.projectId),
     );
   }
   @MessagePattern('resource.projects.restore')
   restore(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(RestoreProjectInput) input: RestoreProjectInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
-      new RestoreProjectCommand(actorOf(req), param(req, 'projectId')),
+      new RestoreProjectCommand(actor, input.projectId),
     );
   }
   @MessagePattern('resource.projects.delete')
   deleteProject(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(DeleteProjectInput) input: DeleteProjectInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
-      new DeleteProjectCommand(actorOf(req), param(req, 'projectId')),
+      new DeleteProjectCommand(actor, input.projectId),
     );
   }
   @MessagePattern('resource.projects.setManager')
   setManager(
-    @Payload()
-    req: GatewayRequest,
+    @GatewayInput(SetProjectManagerInput) input: SetProjectManagerInput,
+    @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
-      new SetProjectManagerCommand(
-        actorOf(req),
-        param(req, 'projectId'),
-        parse(UserDto, req.body).userId,
-      ),
+      new SetProjectManagerCommand(actor, input.projectId, input.userId),
     );
   }
 }

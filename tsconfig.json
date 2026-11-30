@@ -29,6 +29,9 @@
     },
     {
       "path": "../lib-infrastructure/libs/core"
+    },
+    {
+      "path": "../lib-infrastructure/libs/gateway-rpc"
     }
   ]
 }

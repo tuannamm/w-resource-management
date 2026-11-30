@@ -23,7 +23,7 @@ import type { Project } from '../../../domain/project/project';
 import type { Task } from '../../../domain/task/task';
 import { ProjectCreateDto, ProjectPatchDto } from './project.dto';
 import { TaskCreateDto, TaskPatchDto } from './task.dto';
-import { parse } from './validation';
+import { parseGatewayInput as parse } from '@lib-infrastructure/gateway-rpc/worker';
 
 const userId = 'f15f2764-9776-4f15-a4b2-5c2fc6f19b18';
 const actor = { userId, permissions: new Set<string>() };

@@ -1,12 +1,13 @@
 import 'reflect-metadata';
 import {
   CreateTimeEntryDto,
-  dto,
   EntryRangeDto,
   ListTimesheetsDto,
   RejectDto,
   UpdateTimeEntryDto,
-} from './dto';
+} from '../dto/time-tracking.dto';
+import { parseGatewayInput } from '@lib-infrastructure/gateway-rpc/worker';
+const dto = async <T extends object>(type: new () => T, data: unknown): Promise<T> => parseGatewayInput(type, data);
 const id = '00000000-0000-4000-8000-000000000001';
 it('validates create fields and accepts false', async () => {
   expect(

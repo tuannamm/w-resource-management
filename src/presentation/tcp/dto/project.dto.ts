@@ -10,7 +10,7 @@ import {
   MinLength,
 } from 'class-validator';
 import { PageDto } from './page.dto';
-import { date, optional } from './validation';
+import { IsIsoDate as date, OptionalField as optional } from '@lib-infrastructure/gateway-rpc/worker';
 export class ProjectCreateDto {
   @IsString() @Matches(/^[A-Z][A-Z0-9]{1,9}$/) key: string;
   @IsString() @MinLength(1) @MaxLength(100) name: string;
