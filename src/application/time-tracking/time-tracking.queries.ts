@@ -1,10 +1,12 @@
 import type { Actor } from '../../domain/time-tracking/time-tracking';
+import type { PageRequest } from '../ports/resource.ports';
 import type { SheetFilter } from './ports';
 export class ListMyTimeEntriesQuery {
   constructor(
     readonly actor: Actor,
     readonly from: string,
     readonly to: string,
+    readonly page: PageRequest = {},
   ) {}
 }
 export class ListProjectTimeEntriesQuery {
@@ -14,6 +16,7 @@ export class ListProjectTimeEntriesQuery {
     readonly from: string,
     readonly to: string,
     readonly userId?: string,
+    readonly page: PageRequest = {},
   ) {}
 }
 export class GetMyTimesheetQuery {

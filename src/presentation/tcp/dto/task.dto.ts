@@ -12,8 +12,12 @@ import {
   MinLength,
   ValidateIf,
 } from 'class-validator';
-import { PageDto } from './page.dto';
-import { IsIsoDate as date, OptionalField as optional } from '@lib-infrastructure/gateway-rpc/worker';
+import {
+  CursorPageQuery,
+  IsIsoDate as date,
+  OptionalField as optional,
+} from '@lib-infrastructure/gateway-rpc/worker';
+import { taskListSpec } from '../../../bootstrap/list-specs';
 import { priorities, statuses } from './constants';
 export class TaskCreateDto {
   @IsString() @MinLength(1) @MaxLength(200) title: string;
@@ -53,12 +57,12 @@ export class AssigneeDto {
   @ValidateIf((_object, value) => value !== null) @IsUUID('4') assigneeId:
     string | null;
 }
-export class TaskQueryDto extends PageDto {
+export class TaskQueryDto extends CursorPageQuery(taskListSpec) {
   @optional() @IsIn(statuses) status?: (typeof statuses)[number];
   @optional() @IsUUID('4') assigneeId?: string;
   @optional() @IsIn(priorities) priority?: (typeof priorities)[number];
   @optional() @IsString() search?: string;
 }
-export class MyTaskQueryDto extends PageDto {
+export class MyTaskQueryDto extends CursorPageQuery(taskListSpec) {
   @optional() @IsIn(statuses) status?: (typeof statuses)[number];
 }

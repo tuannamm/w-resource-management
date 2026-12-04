@@ -4,6 +4,8 @@ import {
   ProjectFactsPort,
   TimeTrackingRepository,
   type EntryFilter,
+  type MyEntryPageFilter,
+  type ProjectEntryPageFilter,
   type SheetFilter,
 } from './ports';
 import {
@@ -30,9 +32,57 @@ export class FakeRepository extends TimeTrackingRepository {
       )
       .sort(
         (a, b) =>
-          a.workDate.localeCompare(b.workDate) ||
-          a.createdAt.getTime() - b.createdAt.getTime(),
+          a.workDate.localeCompare(b.workDate) || a.id.localeCompare(b.id),
       );
+  }
+  async listMyEntries(userId: string, filter: MyEntryPageFilter) {
+    const limit = filter.limit ?? 20;
+    const rows = (
+      await this.entries({ userId, from: filter.from, to: filter.to })
+    ).sort((a, b) => {
+      const dir = filter.order === 'asc' ? 1 : -1;
+      return (
+        dir * (a.workDate.localeCompare(b.workDate) || a.id.localeCompare(b.id))
+      );
+    });
+    const hasNext = rows.length > limit;
+    return {
+      items: rows.slice(0, limit),
+      pageInfo: {
+        limit,
+        hasNext,
+        hasPrev: false,
+        nextCursor: hasNext ? `fake:${limit}` : null,
+        prevCursor: null,
+      },
+    };
+  }
+  async listProjectEntries(projectId: string, filter: ProjectEntryPageFilter) {
+    const limit = filter.limit ?? 20;
+    const rows = (
+      await this.entries({
+        projectId,
+        userId: filter.userId,
+        from: filter.from,
+        to: filter.to,
+      })
+    ).sort((a, b) => {
+      const dir = filter.order === 'asc' ? 1 : -1;
+      return (
+        dir * (a.workDate.localeCompare(b.workDate) || a.id.localeCompare(b.id))
+      );
+    });
+    const hasNext = rows.length > limit;
+    return {
+      items: rows.slice(0, limit),
+      pageInfo: {
+        limit,
+        hasNext,
+        hasPrev: false,
+        nextCursor: hasNext ? `fake:${limit}` : null,
+        prevCursor: null,
+      },
+    };
   }
   async idempotentEntry(userId: string, key: string) {
     return (
@@ -62,18 +112,23 @@ export class FakeRepository extends TimeTrackingRepository {
     return this.sheetRows.get(id) ?? null;
   }
   async sheets(filter: SheetFilter) {
+    const limit = filter.limit ?? 10;
     const rows = [...this.sheetRows.values()].filter(
       (row) =>
         (!filter.userId || row.userId === filter.userId) &&
         (!filter.weekStart || row.weekStart === filter.weekStart) &&
         (!filter.status || row.status === filter.status),
     );
+    const hasNext = rows.length > limit;
     return {
-      items: rows.slice(
-        (filter.page - 1) * filter.limit,
-        filter.page * filter.limit,
-      ),
-      total: rows.length,
+      items: rows.slice(0, limit),
+      pageInfo: {
+        limit,
+        hasNext,
+        hasPrev: false,
+        nextCursor: hasNext ? `fake:${limit}` : null,
+        prevCursor: null,
+      },
     };
   }
   async saveSheet(sheet: Timesheet, expected: number) {

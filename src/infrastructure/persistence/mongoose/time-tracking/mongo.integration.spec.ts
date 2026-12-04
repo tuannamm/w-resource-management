@@ -1,5 +1,11 @@
+import { assertIndexedList } from '@lib-infrastructure/database';
+import { PaginationError } from '@lib-infrastructure/pagination';
 import { randomUUID } from 'node:crypto';
 import { createConnection, type Connection } from 'mongoose';
+import {
+  timeEntryListSpec,
+  timesheetListSpec,
+} from '../../../../bootstrap/list-specs';
 import { MongooseTimeTrackingRepository } from './mongoose-time-tracking.repository';
 import { MongooseProjectFactsAdapter } from './mongoose-project-facts.adapter';
 import { SystemClock } from './system-clock';
@@ -210,7 +216,7 @@ mongoDescribe('Mongo integration (session-labeled Docker Mongo)', () => {
         .countDocuments({ weekStart: '2026-11-23' }),
     ).toBe(1);
   });
-  it('filters ranges and orders entries and review queue', async () => {
+  it('filters ranges and orders entries and review queue with cursor pagination', async () => {
     await handlers.create.execute(new CreateTimeEntryCommand(actor, input));
     await handlers.create.execute(
       new CreateTimeEntryCommand(actor, { ...input, workDate: '2026-11-29' }),
@@ -219,6 +225,22 @@ mongoDescribe('Mongo integration (session-labeled Docker Mongo)', () => {
       new ListMyTimeEntriesQuery(actor, '2026-11-01', '2026-11-30'),
     );
     expect(result.items.map((entry) => entry.workDate)).toEqual([
+      '2026-11-30',
+      '2026-11-29',
+    ]);
+    expect(result.pageInfo).toMatchObject({
+      limit: 20,
+      hasNext: false,
+      hasPrev: false,
+      nextCursor: null,
+      prevCursor: null,
+    });
+    const ascResult = await handlers.listMine.execute(
+      new ListMyTimeEntriesQuery(actor, '2026-11-01', '2026-11-30', {
+        order: 'asc',
+      }),
+    );
+    expect(ascResult.items.map((entry) => entry.workDate)).toEqual([
       '2026-11-29',
       '2026-11-30',
     ]);
@@ -228,20 +250,131 @@ mongoDescribe('Mongo integration (session-labeled Docker Mongo)', () => {
     await handlers.submit.execute(
       new SubmitTimesheetCommand(actor, '2026-11-30'),
     );
-    expect(
-      (
-        await handlers.list.execute(
-          new ListTimesheetsQuery({ page: 1, limit: 1 }),
-        )
-      ).items[0].weekStart,
-    ).toBe('2026-11-30');
-    expect(
-      (
-        await handlers.list.execute(
-          new ListTimesheetsQuery({ page: 1, limit: 1 }),
-        )
-      ).total,
-    ).toBe(2);
+    const firstPage = await handlers.list.execute(
+      new ListTimesheetsQuery({ limit: 1 }),
+    );
+    expect(firstPage.items[0].weekStart).toBe('2026-11-30');
+    expect(firstPage.pageInfo.hasNext).toBe(true);
+    expect(firstPage.pageInfo.hasPrev).toBe(false);
+    expect(firstPage.pageInfo.nextCursor).toBeTruthy();
+    const secondPage = await handlers.list.execute(
+      new ListTimesheetsQuery({
+        limit: 1,
+        cursor: firstPage.pageInfo.nextCursor!,
+      }),
+    );
+    expect(secondPage.items[0].weekStart).toBe('2026-11-23');
+    expect(secondPage.pageInfo.hasNext).toBe(false);
+    expect(secondPage.pageInfo.hasPrev).toBe(true);
+  });
+
+  it('passes assertIndexedList for time_entries (with workDate range) and timesheets (fully populated shapes)', async () => {
+    // SF5 + SF6: multiple rows sharing workDate inside the range for both userId and projectId
+    const entryDocs = Array.from({ length: 60 }, (_, i) => ({
+      _id: randomUUID(),
+      userId: i % 2 === 0 ? userId : 'other-user',
+      projectId,
+      taskId: null,
+      workDate: `2026-11-${String((Math.floor(i / 3) % 20) + 5).padStart(2, '0')}`,
+      weekStart: '2026-11-02',
+      durationMinutes: 60,
+      billable: false,
+      createdBy: userId,
+      createdAt: new Date('2026-11-30T00:00:00Z'),
+      updatedAt: new Date('2026-11-30T00:00:00Z'),
+    }));
+    await repo.getEntryModel().insertMany(entryDocs);
+
+    await assertIndexedList(repo.getEntryModel(), timeEntryListSpec, {
+      sampleFilters: {
+        userId,
+        projectId,
+        workDate: () => ({
+          workDate: { $gte: '2026-11-01', $lte: '2026-11-28' },
+        }),
+      },
+      limit: 5,
+    });
+
+    // SF6: seed interleaved timesheets so EVERY shape (including ['status', 'weekStart'] and ['status', 'userId'])
+    // has well over 2 * limit matching documents.
+    const sharedWeek = '2026-06-01';
+    const sheetDocs = [];
+    // 15 submitted sheets across distinct users sharing `sharedWeek` -> covers ['status', 'weekStart']
+    for (let i = 0; i < 15; i++) {
+      sheetDocs.push({
+        _id: randomUUID(),
+        userId: `queue-user-${i}`,
+        weekStart: sharedWeek,
+        status: 'submitted',
+        createdAt: new Date('2026-11-30T00:00:00Z'),
+        updatedAt: new Date('2026-11-30T00:00:00Z'),
+        version: 1,
+      });
+    }
+    // 20 submitted + 10 draft sheets for `userId` across distinct weeks -> covers ['userId'] and ['status', 'userId']
+    for (let i = 0; i < 30; i++) {
+      const base = new Date('2025-01-06T00:00:00Z');
+      base.setUTCDate(base.getUTCDate() + i * 7);
+      const weekStart = base.toISOString().slice(0, 10);
+      sheetDocs.push({
+        _id: randomUUID(),
+        userId,
+        weekStart,
+        status: i < 20 ? 'submitted' : 'draft',
+        createdAt: new Date('2026-11-30T00:00:00Z'),
+        updatedAt: new Date('2026-11-30T00:00:00Z'),
+        version: 1,
+      });
+    }
+    await repo.getSheetModel().insertMany(sheetDocs);
+
+    await assertIndexedList(repo.getSheetModel(), timesheetListSpec, {
+      sampleFilters: {
+        status: 'submitted',
+        weekStart: sharedWeek,
+        userId,
+      },
+      limit: 5,
+    });
+
+    // R1: cursor replay across projects and across /me/time-entries <-> /projects/:id/time-entries rejects with CURSOR_MISMATCH
+    const expectCursorMismatch = async (promise: Promise<unknown>) => {
+      try {
+        await promise;
+        throw new Error('Expected PaginationError CURSOR_MISMATCH');
+      } catch (err) {
+        expect(err).toBeInstanceOf(PaginationError);
+        expect((err as PaginationError).reason).toBe('CURSOR_MISMATCH');
+      }
+    };
+    const range = { from: '2026-11-01', to: '2026-11-28', limit: 2 };
+    const myEntriesPage = await repo.listMyEntries(userId, range);
+    const projectEntriesPage = await repo.listProjectEntries(projectId, range);
+    expect(myEntriesPage.pageInfo.nextCursor).toBeTruthy();
+    expect(projectEntriesPage.pageInfo.nextCursor).toBeTruthy();
+
+    // project A -> project B
+    await expectCursorMismatch(
+      repo.listProjectEntries('other-project-id', {
+        ...range,
+        cursor: projectEntriesPage.pageInfo.nextCursor!,
+      }),
+    );
+    // /projects/:id/time-entries -> /me/time-entries
+    await expectCursorMismatch(
+      repo.listMyEntries(userId, {
+        ...range,
+        cursor: projectEntriesPage.pageInfo.nextCursor!,
+      }),
+    );
+    // /me/time-entries -> /projects/:id/time-entries
+    await expectCursorMismatch(
+      repo.listProjectEntries(projectId, {
+        ...range,
+        cursor: myEntriesPage.pageInfo.nextCursor!,
+      }),
+    );
   });
 });
 it('SystemClock uses configured timezone across UTC midnight', () => {

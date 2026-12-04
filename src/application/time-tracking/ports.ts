@@ -4,6 +4,8 @@ import type {
   Timesheet,
   TimesheetStatus,
 } from '../../domain/time-tracking/time-tracking';
+import type { Page, PageRequest } from '../ports/resource.ports';
+
 export abstract class Clock {
   abstract now(): Date;
   abstract today(): string;
@@ -18,16 +20,31 @@ export interface EntryFilter {
   from: string;
   to: string;
 }
-export interface SheetFilter {
+export interface MyEntryPageFilter extends PageRequest {
+  from: string;
+  to: string;
+}
+export interface ProjectEntryPageFilter extends PageRequest {
+  from: string;
+  to: string;
+  userId?: string;
+}
+export interface SheetFilter extends PageRequest {
   status?: TimesheetStatus;
   weekStart?: string;
   userId?: string;
-  page: number;
-  limit: number;
 }
 export abstract class TimeTrackingRepository {
   abstract entry(id: string, userId: string): Promise<TimeEntry | null>;
   abstract entries(filter: EntryFilter): Promise<TimeEntry[]>;
+  abstract listMyEntries(
+    userId: string,
+    filter: MyEntryPageFilter,
+  ): Promise<Page<TimeEntry>>;
+  abstract listProjectEntries(
+    projectId: string,
+    filter: ProjectEntryPageFilter,
+  ): Promise<Page<TimeEntry>>;
   abstract idempotentEntry(
     userId: string,
     key: string,
@@ -40,9 +57,7 @@ export abstract class TimeTrackingRepository {
     weekStart: string,
   ): Promise<Timesheet | null>;
   abstract sheet(id: string): Promise<Timesheet | null>;
-  abstract sheets(
-    filter: SheetFilter,
-  ): Promise<{ items: Timesheet[]; total: number }>;
+  abstract sheets(filter: SheetFilter): Promise<Page<Timesheet>>;
   abstract saveSheet(sheet: Timesheet, expectedVersion: number): Promise<void>;
 }
 

@@ -2,24 +2,41 @@ import type { Project } from '../../domain/project/project';
 import type { Task, TaskPriority } from '../../domain/task/task';
 import type { TaskStatus } from '../../domain/task/task-status';
 
+export type SortOrder = 'asc' | 'desc';
+
+export interface PageRequest {
+  sort?: string;
+  order?: SortOrder;
+  limit?: number;
+  cursor?: string;
+  anchor?: string;
+}
+
+export interface PageInfo {
+  limit: number;
+  hasNext: boolean;
+  hasPrev: boolean;
+  nextCursor: string | null;
+  prevCursor: string | null;
+}
+
 export interface Page<T> {
   items: T[];
-  total: number;
-  page: number;
-  limit: number;
+  pageInfo: PageInfo;
 }
-export interface PageInput {
-  page: number;
-  limit: number;
-}
-export interface ProjectFilter extends PageInput {
+
+export interface ProjectFilter extends PageRequest {
   participantId?: string;
   status?: Project['status'];
   search?: string;
 }
-export interface TaskFilter extends PageInput {
-  projectId?: string;
-  projectIds?: string[];
+
+export type TaskListScope =
+  | { projectId: string }
+  | { projectIds: string[]; assigneeId: string };
+
+export interface TaskFilter extends PageRequest {
+  scope: TaskListScope;
   status?: TaskStatus;
   assigneeId?: string;
   priority?: TaskPriority;

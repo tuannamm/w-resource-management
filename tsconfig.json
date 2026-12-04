@@ -11,10 +11,7 @@
     "experimentalDecorators": true,
     "allowSyntheticDefaultImports": true,
     "target": "ES2023",
-    "types": [
-      "node",
-      "jest"
-    ],
+    "types": ["node", "jest"],
     "sourceMap": true,
     "outDir": "./dist",
     "incremental": true,
@@ -25,13 +22,16 @@
   },
   "references": [
     {
+      "path": "../lib-infrastructure/libs/pagination"
+    },
+    {
+      "path": "../lib-infrastructure/libs/gateway-rpc"
+    },
+    {
       "path": "../lib-infrastructure/libs/database"
     },
     {
       "path": "../lib-infrastructure/libs/core"
-    },
-    {
-      "path": "../lib-infrastructure/libs/gateway-rpc"
     }
   ]
 }

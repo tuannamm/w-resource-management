@@ -1,11 +1,17 @@
+import { paginate } from '@lib-infrastructure/database';
 import { Schema, type Connection, type Model } from 'mongoose';
 import type {
   Page,
   ProjectFilter,
   ProjectRepository,
 } from '../../../application/ports/resource.ports';
+import {
+  PROJECT_NAME_COLLATION,
+  projectListSpec,
+} from '../../../bootstrap/list-specs';
 import type { Project } from '../../../domain/project/project';
 import { escapeRegex, fromDocument, toDocument } from './persistence-mapper';
+
 const memberSchema = new Schema(
   {
     userId: { type: String, required: true },
@@ -19,7 +25,7 @@ const projectSchema = new Schema(
   {
     _id: String,
     key: { type: String, required: true },
-    name: String,
+    name: { type: String, required: true },
     description: String,
     status: String,
     managerId: String,
@@ -30,16 +36,21 @@ const projectSchema = new Schema(
     endDate: String,
     createdBy: String,
     idempotencyKey: String,
-    createdAt: Date,
+    createdAt: { type: Date, required: true },
     updatedAt: Date,
     version: Number,
     deletedAt: Date,
   },
   { collection: 'projects', versionKey: false },
 );
+
+const activeOnly = { partialFilterExpression: { deletedAt: null } } as const;
+const activeVi = {
+  ...activeOnly,
+  collation: PROJECT_NAME_COLLATION,
+} as const;
+
 projectSchema.index({ key: 1 }, { unique: true });
-projectSchema.index({ 'members.userId': 1 });
-projectSchema.index({ managerId: 1 });
 projectSchema.index(
   { createdBy: 1, idempotencyKey: 1 },
   {
@@ -47,12 +58,47 @@ projectSchema.index(
     partialFilterExpression: { idempotencyKey: { $type: 'string' } },
   },
 );
+// Keyset pagination indexes: { ...equalityFilters, sortField: 1, _id: 1 }
+projectSchema.index({ createdAt: 1, _id: 1 }, activeOnly);
+projectSchema.index({ name: 1, _id: 1 }, activeVi);
+projectSchema.index({ key: 1, _id: 1 }, activeOnly);
+
+projectSchema.index({ status: 1, createdAt: 1, _id: 1 }, activeOnly);
+projectSchema.index({ status: 1, name: 1, _id: 1 }, activeVi);
+projectSchema.index({ status: 1, key: 1, _id: 1 }, activeOnly);
+
+projectSchema.index({ managerId: 1, createdAt: 1, _id: 1 }, activeOnly);
+projectSchema.index({ 'members.userId': 1, createdAt: 1, _id: 1 }, activeOnly);
+projectSchema.index({ managerId: 1, name: 1, _id: 1 }, activeVi);
+projectSchema.index({ 'members.userId': 1, name: 1, _id: 1 }, activeVi);
+projectSchema.index({ managerId: 1, key: 1, _id: 1 }, activeOnly);
+projectSchema.index({ 'members.userId': 1, key: 1, _id: 1 }, activeOnly);
+
+projectSchema.index({ managerId: 1, status: 1, createdAt: 1, _id: 1 }, activeOnly);
+projectSchema.index(
+  { 'members.userId': 1, status: 1, createdAt: 1, _id: 1 },
+  activeOnly,
+);
+projectSchema.index({ managerId: 1, status: 1, name: 1, _id: 1 }, activeVi);
+projectSchema.index(
+  { 'members.userId': 1, status: 1, name: 1, _id: 1 },
+  activeVi,
+);
+projectSchema.index({ managerId: 1, status: 1, key: 1, _id: 1 }, activeOnly);
+projectSchema.index(
+  { 'members.userId': 1, status: 1, key: 1, _id: 1 },
+  activeOnly,
+);
+
 export class MongoProjectRepository implements ProjectRepository {
   private readonly model: Model<any>;
   constructor(connection: Connection) {
     this.model =
       connection.models.ResourceProject ??
       connection.model('ResourceProject', projectSchema);
+  }
+  getModel(): Model<any> {
+    return this.model;
   }
   // DatabaseModule defaults to autoIndex:false, so Model.init() builds NO indexes.
   // Create them explicitly; the unique ones (key, idempotency) are business rules.
@@ -77,38 +123,41 @@ export class MongoProjectRepository implements ProjectRepository {
     return document ? fromDocument<Project>(document) : null;
   }
   async list(filter: ProjectFilter): Promise<Page<Project>> {
-    const query: Record<string, unknown> = { deletedAt: null };
-    if (filter.participantId)
-      query.$or = [
-        { managerId: filter.participantId },
-        { 'members.userId': filter.participantId },
-      ];
-    if (filter.status) query.status = filter.status;
-    if (filter.search)
-      query.$and = [
-        {
-          $or: [
-            { key: { $regex: escapeRegex(filter.search), $options: 'i' } },
-            { name: { $regex: escapeRegex(filter.search), $options: 'i' } },
-          ],
-        },
-      ];
-    const [items, total] = await Promise.all([
-      this.model
-        .find(query)
-        .sort({ createdAt: -1, _id: 1 })
-        .skip((filter.page - 1) * filter.limit)
-        .limit(filter.limit)
-        .lean()
-        .exec(),
-      this.model.countDocuments(query).exec(),
-    ]);
-    return {
-      items: items.map((item) => fromDocument<Project>(item)),
-      total,
-      page: filter.page,
-      limit: filter.limit,
+    const baseScope: Record<string, unknown> = {
+      deletedAt: null,
+      ...(filter.participantId
+        ? {
+            $or: [
+              { managerId: filter.participantId },
+              { 'members.userId': filter.participantId },
+            ],
+          }
+        : {}),
     };
+    const userFilter: Record<string, unknown> = {
+      ...(filter.status ? { status: filter.status } : {}),
+      ...(filter.search
+        ? {
+            $or: [
+              { key: { $regex: escapeRegex(filter.search), $options: 'i' } },
+              { name: { $regex: escapeRegex(filter.search), $options: 'i' } },
+            ],
+          }
+        : {}),
+    };
+    return paginate<Project>(this.model, {
+      spec: projectListSpec,
+      request: {
+        sort: filter.sort,
+        order: filter.order,
+        limit: filter.limit,
+        cursor: filter.cursor,
+        anchor: filter.anchor,
+      },
+      baseScope,
+      filter: userFilter,
+      map: (item) => fromDocument<Project>(item),
+    });
   }
   async create(project: Project): Promise<void> {
     await this.model.create(toDocument(project));

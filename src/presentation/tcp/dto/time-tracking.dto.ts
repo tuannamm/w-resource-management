@@ -12,9 +12,13 @@ import {
   MinLength,
 } from 'class-validator';
 import {
+  CursorPageQuery,
   OptionalField as optional,
-  PageQuery,
 } from '@lib-infrastructure/gateway-rpc/worker';
+import {
+  timeEntryListSpec,
+  timesheetListSpec,
+} from '../../../bootstrap/list-specs';
 export class CreateTimeEntryDto {
   @IsUUID('4') projectId: string;
   @optional() @IsUUID('4') taskId?: string;
@@ -36,7 +40,7 @@ export class UpdateTimeEntryDto {
   @optional() @IsString() @MaxLength(500) note?: string;
   @optional() @IsBoolean() billable?: boolean;
 }
-export class EntryRangeDto {
+export class EntryRangeDto extends CursorPageQuery(timeEntryListSpec) {
   @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsDateString({ strict: true }) from: string;
   @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsDateString({ strict: true }) to: string;
 }
@@ -48,10 +52,7 @@ export class WeekStartDto {
   @IsDateString({ strict: true })
   weekStart: string;
 }
-export class ListTimesheetsDto extends PageQuery({
-  defaultLimit: 10,
-  maxLimit: 100,
-}) {
+export class ListTimesheetsDto extends CursorPageQuery(timesheetListSpec) {
   @optional() @IsIn(['draft', 'submitted', 'approved', 'rejected']) status?:
     'draft' | 'submitted' | 'approved' | 'rejected';
   @optional()

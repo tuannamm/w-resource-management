@@ -17,12 +17,16 @@ import {
 } from './time-tracking.queries';
 export class ListMyTimeEntriesHandler {
   constructor(private readonly repository: TimeTrackingRepository) {}
-  async execute({ actor, from, to }: ListMyTimeEntriesQuery) {
+  async execute({ actor, from, to, page }: ListMyTimeEntriesQuery) {
     requireRange(from, to);
+    const result = await this.repository.listMyEntries(actor.userId, {
+      from,
+      to,
+      ...page,
+    });
     return {
-      items: (
-        await this.repository.entries({ userId: actor.userId, from, to })
-      ).map(entryView),
+      items: result.items.map(entryView),
+      pageInfo: result.pageInfo,
     };
   }
 }
@@ -37,6 +41,7 @@ export class ListProjectTimeEntriesHandler {
     from,
     to,
     userId,
+    page,
   }: ListProjectTimeEntriesQuery) {
     requireRange(from, to);
     const project = await this.facts.project(projectId);
@@ -45,15 +50,15 @@ export class ListProjectTimeEntriesHandler {
       if (!canSeeProject(actor, project)) fail('PROJECT_NOT_FOUND');
       fail('FORBIDDEN');
     }
+    const result = await this.repository.listProjectEntries(projectId, {
+      from,
+      to,
+      ...(userId ? { userId } : {}),
+      ...page,
+    });
     return {
-      items: (
-        await this.repository.entries({
-          projectId,
-          from,
-          to,
-          ...(userId ? { userId } : {}),
-        })
-      ).map(entryView),
+      items: result.items.map(entryView),
+      pageInfo: result.pageInfo,
     };
   }
 }
@@ -100,9 +105,7 @@ export class ListTimesheetsHandler {
           ),
         ),
       ),
-      total: result.total,
-      page: filter.page,
-      limit: filter.limit,
+      pageInfo: result.pageInfo,
     };
   }
 }

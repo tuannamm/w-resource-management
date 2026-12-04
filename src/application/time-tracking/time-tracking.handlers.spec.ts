@@ -277,7 +277,16 @@ it('distinguishes visible project from allowed project time reads', async () => 
           input.workDate,
         ),
       ),
-    ).resolves.toEqual({ items: [] });
+    ).resolves.toEqual({
+      items: [],
+      pageInfo: {
+        limit: 20,
+        hasNext: false,
+        hasPrev: false,
+        nextCursor: null,
+        prevCursor: null,
+      },
+    });
 });
 it('get includes entries while list/submit/review exclude them', async () => {
   await handlers.create.execute(new CreateTimeEntryCommand(owner, input));
@@ -292,9 +301,10 @@ it('get includes entries while list/submit/review exclude them', async () => {
     entries: [expect.objectContaining({ durationMinutes: 60 })],
   });
   const list = await handlers.list.execute(
-    new ListTimesheetsQuery({ page: 1, limit: 10 }),
+    new ListTimesheetsQuery({ limit: 10 }),
   );
   expect(list.items[0]).not.toHaveProperty('entries');
+  expect(list.pageInfo).toMatchObject({ limit: 10, hasNext: false });
 });
 
 it('creates a new entry when a deleted entry idempotency key is retried', async () => {

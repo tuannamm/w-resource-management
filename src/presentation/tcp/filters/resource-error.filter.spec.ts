@@ -1,5 +1,6 @@
 import { TIME_TRACKING_DOMAIN_STATUS } from '../time-tracking/domain-status';
 import { DatabaseError } from '@lib-infrastructure/database';
+import { PaginationError } from '@lib-infrastructure/pagination';
 import { type ArgumentsHost } from '@nestjs/common';
 import { firstValueFrom } from 'rxjs';
 import { ApplicationError } from '../../../application/errors/application-error';
@@ -57,6 +58,41 @@ describe('resource RPC errors', () => {
       statusCode: 503,
       code: 'DEPENDENCY_UNAVAILABLE',
       message: 'Database storage unavailable',
+    });
+  });
+
+  it('routes client PaginationError to 400 and INVALID_SPEC to 500 without leaking details through ResourceErrorFilter', async () => {
+    jest.spyOn(console, 'warn').mockImplementation();
+    const host = {
+      switchToRpc: () => ({ getData: () => ({}), getContext: () => ({}) }),
+    } as unknown as ArgumentsHost;
+    await expect(
+      firstValueFrom(
+        new ResourceErrorFilter().catch(
+          new PaginationError('CURSOR_MISMATCH', 'Cursor mismatch'),
+          host,
+        ),
+      ),
+    ).rejects.toEqual({
+      statusCode: 400,
+      code: 'VALIDATION_ERROR',
+      message: 'Cursor mismatch',
+      details: { reason: 'CURSOR_MISMATCH' },
+    });
+    await expect(
+      firstValueFrom(
+        new ResourceErrorFilter().catch(
+          new PaginationError(
+            'INVALID_SPEC',
+            'Sort field "name" is null on doc-secret-id',
+          ),
+          host,
+        ),
+      ),
+    ).rejects.toEqual({
+      statusCode: 500,
+      code: 'INTERNAL_ERROR',
+      message: 'Internal resource service error',
     });
   });
 

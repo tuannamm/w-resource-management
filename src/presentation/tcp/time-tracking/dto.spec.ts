@@ -66,15 +66,34 @@ it('rejects missing range fields, arrays and non-object payloads', async () => {
       code: 'VALIDATION_ERROR',
     });
 });
-it('uses pagination defaults and validates upper limit', async () => {
+it('uses pagination defaults and validates sort, limits, and cursor/anchor exclusivity', async () => {
   expect(await dto(ListTimesheetsDto, {})).toMatchObject({
-    page: 1,
+    sort: 'weekStart',
+    order: 'desc',
     limit: 10,
   });
   expect(
-    await dto(ListTimesheetsDto, { page: '2', limit: '100' }),
-  ).toMatchObject({ page: 2, limit: 100 });
+    await dto(ListTimesheetsDto, {
+      sort: 'weekStart',
+      order: 'asc',
+      limit: '100',
+      anchor: id,
+    }),
+  ).toMatchObject({ sort: 'weekStart', order: 'asc', limit: 100, anchor: id });
   await expect(dto(ListTimesheetsDto, { limit: '101' })).rejects.toMatchObject({
+    code: 'VALIDATION_ERROR',
+  });
+  await expect(dto(ListTimesheetsDto, { page: '2' })).rejects.toMatchObject({
+    code: 'VALIDATION_ERROR',
+  });
+  await expect(
+    dto(ListTimesheetsDto, { sort: 'submittedAt' }),
+  ).rejects.toMatchObject({
+    code: 'VALIDATION_ERROR',
+  });
+  await expect(
+    dto(ListTimesheetsDto, { cursor: 'eyJ2IjoxfQ', anchor: id }),
+  ).rejects.toMatchObject({
     code: 'VALIDATION_ERROR',
   });
 });

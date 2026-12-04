@@ -119,14 +119,39 @@ describe('resource DTO validation', () => {
       expect.objectContaining({ code: 'VALIDATION_ERROR' }),
     );
   });
-  it('defaults and limits pagination', () => {
-    expect(parse(ProjectQueryDto, {})).toMatchObject({ page: 1, limit: 10 });
-    expect(parse(ProjectQueryDto, { page: '2', limit: '100' })).toMatchObject({
-      page: 2,
+  it('defaults and validates cursor pagination', () => {
+    expect(parse(ProjectQueryDto, {})).toMatchObject({
+      sort: 'createdAt',
+      order: 'desc',
+      limit: 10,
+    });
+    expect(
+      parse(ProjectQueryDto, {
+        sort: 'name',
+        order: 'asc',
+        limit: '100',
+        cursor: 'eyJ2IjoxfQ',
+      }),
+    ).toMatchObject({
+      sort: 'name',
+      order: 'asc',
       limit: 100,
+      cursor: 'eyJ2IjoxfQ',
+    });
+    expect(parse(ProjectQueryDto, { anchor: userId })).toMatchObject({
+      anchor: userId,
     });
     expect(() => parse(ProjectQueryDto, { limit: '101' })).toThrow(
       expect.objectContaining({ code: 'VALIDATION_ERROR' }),
     );
+    expect(() => parse(ProjectQueryDto, { page: '2' })).toThrow(
+      expect.objectContaining({ code: 'VALIDATION_ERROR' }),
+    );
+    expect(() => parse(ProjectQueryDto, { sort: 'unknown' })).toThrow(
+      expect.objectContaining({ code: 'VALIDATION_ERROR' }),
+    );
+    expect(() =>
+      parse(ProjectQueryDto, { cursor: 'eyJ2IjoxfQ', anchor: userId }),
+    ).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
   });
 });

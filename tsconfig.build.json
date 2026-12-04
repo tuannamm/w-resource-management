@@ -3,24 +3,20 @@
   "compilerOptions": {
     "rootDir": "./src"
   },
-  "include": [
-    "src"
-  ],
-  "exclude": [
-    "node_modules",
-    "test",
-    "dist",
-    "**/*spec.ts"
-  ],
+  "include": ["src"],
+  "exclude": ["node_modules", "test", "dist", "**/*spec.ts"],
   "references": [
+    {
+      "path": "../lib-infrastructure/libs/pagination/tsconfig.lib.json"
+    },
+    {
+      "path": "../lib-infrastructure/libs/gateway-rpc/tsconfig.lib.json"
+    },
     {
       "path": "../lib-infrastructure/libs/database/tsconfig.lib.json"
     },
     {
       "path": "../lib-infrastructure/libs/core/tsconfig.lib.json"
-    },
-    {
-      "path": "../lib-infrastructure/libs/gateway-rpc/tsconfig.lib.json"
     }
   ]
 }

@@ -14,7 +14,10 @@ export class ListTasksHandler {
   ) {}
   async execute({ actor, projectId, filter }: ListTasksQuery) {
     const project = await loadProject(this.projects, projectId, actor);
-    const result = await this.tasks.list({ ...filter, projectId });
+    const result = await this.tasks.list({
+      ...filter,
+      scope: { projectId },
+    });
     return {
       ...result,
       items: result.items.map((task) => taskView(task, project)),
@@ -29,29 +32,29 @@ export class ListMyTasksHandler {
   ) {}
   async execute({ actor, filter }: ListMyTasksQuery) {
     const projects: Project[] = [];
-    let page = 1;
-    let total = 0;
+    let cursor: string | undefined;
     do {
       const found = await this.projects.list({
         participantId: actor.userId,
-        page,
         limit: 100,
+        ...(cursor ? { cursor } : {}),
       });
       projects.push(...found.items);
-      total = found.total;
-      page++;
-    } while (projects.length < total);
+      cursor = found.pageInfo.nextCursor ?? undefined;
+    } while (cursor);
     const byId = new Map(projects.map((project) => [project.id, project]));
     const result = await this.tasks.list({
       ...filter,
-      projectIds: [...byId.keys()],
-      assigneeId: actor.userId,
+      scope: {
+        projectIds: [...byId.keys()],
+        assigneeId: actor.userId,
+      },
     });
     return {
-      ...result,
       items: result.items.map((task) =>
         taskView(task, byId.get(task.projectId)!),
       ),
+      pageInfo: result.pageInfo,
     };
   }
 }

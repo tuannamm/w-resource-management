@@ -72,7 +72,7 @@ function setup() {
           (p) => p.createdBy === createdBy && p.idempotencyKey === key,
         ) ?? null,
       ),
-    list: async ({ page, limit, participantId }) => {
+    list: async ({ limit = 10, cursor, participantId }) => {
       const all = [...projects.values()].filter(
         (p) =>
           !p.deletedAt &&
@@ -80,11 +80,19 @@ function setup() {
             p.managerId === participantId ||
             p.members.some((m) => m.userId === participantId)),
       );
+      const start = cursor ? Number(cursor.replace(/^offset:/, '')) : 0;
+      const items = clone(all.slice(start, start + limit));
+      const hasNext = start + items.length < all.length;
+      const hasPrev = start > 0 && items.length > 0;
       return {
-        items: clone(all.slice((page - 1) * limit, page * limit)),
-        total: all.length,
-        page,
-        limit,
+        items,
+        pageInfo: {
+          limit,
+          hasNext,
+          hasPrev,
+          nextCursor: hasNext ? `offset:${start + items.length}` : null,
+          prevCursor: hasPrev ? `offset:${Math.max(0, start - limit)}` : null,
+        },
       };
     },
     create: async (p) => {
@@ -107,19 +115,32 @@ function setup() {
           (t) => t.createdBy === createdBy && t.idempotencyKey === key,
         ) ?? null,
       ),
-    list: async ({ page, limit, projectId, projectIds, assigneeId }) => {
-      const all = [...tasks.values()].filter(
-        (t) =>
-          !t.deletedAt &&
-          (!projectId || t.projectId === projectId) &&
-          (!projectIds || projectIds.includes(t.projectId)) &&
-          (!assigneeId || t.assigneeId === assigneeId),
-      );
+    list: async ({ limit = 10, cursor, scope, status, assigneeId }) => {
+      const all = [...tasks.values()].filter((t) => {
+        if (t.deletedAt) return false;
+        if ('projectId' in scope) {
+          if (t.projectId !== scope.projectId) return false;
+          if (assigneeId && t.assigneeId !== assigneeId) return false;
+        } else {
+          if (!scope.projectIds.includes(t.projectId)) return false;
+          if (t.assigneeId !== scope.assigneeId) return false;
+        }
+        if (status && t.status !== status) return false;
+        return true;
+      });
+      const start = cursor ? Number(cursor.replace(/^offset:/, '')) : 0;
+      const items = clone(all.slice(start, start + limit));
+      const hasNext = start + items.length < all.length;
+      const hasPrev = start > 0 && items.length > 0;
       return {
-        items: clone(all.slice((page - 1) * limit, page * limit)),
-        total: all.length,
-        page,
-        limit,
+        items,
+        pageInfo: {
+          limit,
+          hasNext,
+          hasPrev,
+          nextCursor: hasNext ? `offset:${start + items.length}` : null,
+          prevCursor: hasPrev ? `offset:${Math.max(0, start - limit)}` : null,
+        },
       };
     },
     nextNumber: async () => tasks.size + 1,
@@ -597,5 +618,47 @@ describe('resource use-case handlers', () => {
         new UpdateTaskCommand(pm, t.id, { title: 'No' }),
       ),
     ).rejects.toMatchObject({ code: 'PROJECT_ARCHIVED' });
+  });
+  it('ListMyTasksHandler traverses multiple cursor pages of visible projects', async () => {
+    const { handlers, projects, tasks } = setup();
+    const pm = actor('pm');
+    // Create 105 projects (> limit 100) so ListMyTasksHandler must follow nextCursor across 2 pages.
+    const now = '2026-11-30T00:00:00.000Z';
+    for (let i = 1; i <= 105; i++) {
+      projects.set(`p-${i}`, {
+        id: `p-${i}`,
+        key: `P${i}`,
+        name: `Project ${i}`,
+        status: 'active',
+        managerId: 'pm',
+        managerAssignedBy: 'pm',
+        managerAssignedAt: now,
+        members: [],
+        createdBy: 'pm',
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+        deletedAt: null,
+      });
+    }
+    tasks.set('t-last', {
+      id: 't-last',
+      projectId: 'p-105',
+      number: 1,
+      title: 'Task on page 2 project',
+      status: 'todo',
+      priority: 'medium',
+      assigneeId: 'pm',
+      reporterId: 'pm',
+      labels: [],
+      createdBy: 'pm',
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      deletedAt: null,
+    });
+    const res = await handlers.ListMyTasks.execute({ actor: pm, filter: {} });
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0].id).toBe('t-last');
   });
 });

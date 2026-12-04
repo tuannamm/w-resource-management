@@ -199,11 +199,55 @@ test('resource round through JWT → gateway → registry → TCP → real servi
           mine.items.every((item) => item.managerId === users.memberA.id),
         );
         check.ok(!mine.items.some((item) => item.id === other.id));
-        check.equal(mine.total, mine.items.length);
+        check.equal(mine.total, undefined);
+        check.equal(mine.pageInfo.hasPrev, false);
+        check.equal(mine.pageInfo.prevCursor, null);
         const all = await request('GET', '/projects', 'senior');
         check.ok(all.items.some((item) => item.id === project.id));
         check.ok(all.items.some((item) => item.id === other.id));
-        check.equal(all.total, all.items.length);
+        check.equal(all.total, undefined);
+        check.equal(all.pageInfo.hasPrev, false);
+        check.equal(all.pageInfo.prevCursor, null);
+
+        // N5: exercise cursor forward/backward traversal, anchor, and CURSOR_MISMATCH end-to-end
+        const firstPage = await request(
+          'GET',
+          '/projects?sort=key&order=asc&limit=1',
+          'senior',
+        );
+        check.equal(firstPage.items.length, 1);
+        check.equal(firstPage.pageInfo.hasNext, true);
+        check.equal(firstPage.pageInfo.hasPrev, false);
+        check.ok(firstPage.pageInfo.nextCursor);
+        const secondPage = await request(
+          'GET',
+          `/projects?sort=key&order=asc&limit=1&cursor=${encodeURIComponent(firstPage.pageInfo.nextCursor)}`,
+          'senior',
+        );
+        check.equal(secondPage.items.length, 1);
+        check.ok(secondPage.items[0].id !== firstPage.items[0].id);
+        check.equal(secondPage.pageInfo.hasPrev, true);
+        check.ok(secondPage.pageInfo.prevCursor);
+        const backPage = await request(
+          'GET',
+          `/projects?sort=key&order=asc&limit=1&cursor=${encodeURIComponent(secondPage.pageInfo.prevCursor)}`,
+          'senior',
+        );
+        check.equal(backPage.items[0].id, firstPage.items[0].id);
+        const anchored = await request(
+          'GET',
+          `/projects?sort=key&order=desc&limit=1&anchor=${secondPage.items[0].id}`,
+          'senior',
+        );
+        check.equal(anchored.items[0].id, secondPage.items[0].id);
+        await request(
+          'GET',
+          `/projects?sort=name&order=asc&limit=1&cursor=${encodeURIComponent(firstPage.pageInfo.nextCursor)}`,
+          'senior',
+          undefined,
+          400,
+          'VALIDATION_ERROR',
+        );
       },
     );
     await runGroup(

@@ -9,8 +9,12 @@ import {
   Min,
   MinLength,
 } from 'class-validator';
-import { PageDto } from './page.dto';
-import { IsIsoDate as date, OptionalField as optional } from '@lib-infrastructure/gateway-rpc/worker';
+import {
+  CursorPageQuery,
+  IsIsoDate as date,
+  OptionalField as optional,
+} from '@lib-infrastructure/gateway-rpc/worker';
+import { projectListSpec } from '../../../bootstrap/list-specs';
 export class ProjectCreateDto {
   @IsString() @Matches(/^[A-Z][A-Z0-9]{1,9}$/) key: string;
   @IsString() @MinLength(1) @MaxLength(100) name: string;
@@ -26,7 +30,7 @@ export class ProjectPatchDto {
   @optional() @date() @IsDateString({ strict: true }) endDate?: string;
   @optional() @IsInt() @Min(1) version?: number;
 }
-export class ProjectQueryDto extends PageDto {
+export class ProjectQueryDto extends CursorPageQuery(projectListSpec) {
   @optional() @IsIn(['active', 'archived']) status?: 'active' | 'archived';
   @optional() @IsString() search?: string;
 }

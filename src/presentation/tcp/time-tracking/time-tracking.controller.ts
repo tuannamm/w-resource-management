@@ -77,8 +77,9 @@ export class TimeTrackingController {
     @GatewayInput(ListMyTimeEntriesInput) input: ListMyTimeEntriesInput,
     @CurrentActor() actor: GatewayActor,
   ) {
+    const { from, to, ...page } = input;
     return this.queries.execute(
-      new ListMyTimeEntriesQuery(actor, input.from, input.to),
+      new ListMyTimeEntriesQuery(actor, from, to, page),
     );
   }
   @MessagePattern('resource.timeEntries.listByProject')
@@ -87,14 +88,9 @@ export class TimeTrackingController {
     input: ListProjectTimeEntriesInput,
     @CurrentActor() actor: GatewayActor,
   ) {
+    const { projectId, from, to, userId, ...page } = input;
     return this.queries.execute(
-      new ListProjectTimeEntriesQuery(
-        actor,
-        input.projectId,
-        input.from,
-        input.to,
-        input.userId,
-      ),
+      new ListProjectTimeEntriesQuery(actor, projectId, from, to, userId, page),
     );
   }
   @MessagePattern('resource.timesheets.getMine')
