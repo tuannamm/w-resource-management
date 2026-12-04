@@ -1,7 +1,13 @@
 import 'reflect-metadata';
 import {
-  findHandlersMissingInput,
+  PATTERN_HANDLER_METADATA,
+  PATTERN_METADATA,
+} from '@nestjs/microservices/constants';
+import { PatternHandler } from '@nestjs/microservices/enums/pattern-handler.enum';
+import {
+  findGatewayRpcIssues,
   parseGatewayInput,
+  readPayloadParams,
 } from '@lib-infrastructure/gateway-rpc/worker';
 import { ProjectController } from '../project.controller';
 import { TaskController } from '../task.controller';
@@ -10,22 +16,141 @@ import { ResourceController } from '../resource.controller';
 import { TimeTrackingController } from '../time-tracking/time-tracking.controller';
 import * as inputs from './inputs';
 import {
+  AddMemberInput,
+  ApproveTimesheetInput,
+  ArchiveProjectInput,
+  AssignTaskInput,
+  ChangeTaskStatusInput,
+  CreateProjectInput,
+  CreateTaskInput,
+  CreateTimeEntryInput,
+  DeleteProjectInput,
+  DeleteTaskInput,
+  DeleteTimeEntryInput,
+  GetMyTimesheetInput,
+  GetProjectInput,
+  GetTaskInput,
+  GetTimesheetInput,
+  ListMembersInput,
+  ListMyTasksInput,
+  ListMyTimeEntriesInput,
+  ListProjectTimeEntriesInput,
+  ListProjectsInput,
+  ListTasksInput,
+  ListTimesheetsInput,
+  RejectTimesheetInput,
+  RemoveMemberInput,
+  ReopenTimesheetInput,
+  RestoreProjectInput,
+  SetProjectManagerInput,
+  SubmitTimesheetInput,
   UpdateProjectInput,
   UpdateTaskInput,
   UpdateTimeEntryInput,
 } from './inputs';
+
 const id = '00000000-0000-4000-8000-000000000001';
-it('covers all message handlers with input metadata and checks reserved DTO keys', () => {
-  expect(
-    findHandlersMissingInput([
-      ProjectController,
-      TaskController,
-      MemberController,
-      ResourceController,
-      TimeTrackingController,
-    ]),
-  ).toEqual([]);
+const controllers = [
+  ProjectController,
+  TaskController,
+  MemberController,
+  ResourceController,
+  TimeTrackingController,
+];
+
+const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
+  'resource.projects.list': ListProjectsInput,
+  'resource.projects.create': CreateProjectInput,
+  'resource.projects.get': GetProjectInput,
+  'resource.projects.update': UpdateProjectInput,
+  'resource.projects.archive': ArchiveProjectInput,
+  'resource.projects.restore': RestoreProjectInput,
+  'resource.projects.delete': DeleteProjectInput,
+  'resource.projects.setManager': SetProjectManagerInput,
+  'resource.tasks.list': ListTasksInput,
+  'resource.tasks.listMine': ListMyTasksInput,
+  'resource.tasks.create': CreateTaskInput,
+  'resource.tasks.get': GetTaskInput,
+  'resource.tasks.update': UpdateTaskInput,
+  'resource.tasks.changeStatus': ChangeTaskStatusInput,
+  'resource.tasks.assign': AssignTaskInput,
+  'resource.tasks.delete': DeleteTaskInput,
+  'resource.projects.members.list': ListMembersInput,
+  'resource.projects.members.add': AddMemberInput,
+  'resource.projects.members.remove': RemoveMemberInput,
+  'resource.timeEntries.create': CreateTimeEntryInput,
+  'resource.timeEntries.update': UpdateTimeEntryInput,
+  'resource.timeEntries.delete': DeleteTimeEntryInput,
+  'resource.timeEntries.listMine': ListMyTimeEntriesInput,
+  'resource.timeEntries.listByProject': ListProjectTimeEntriesInput,
+  'resource.timesheets.getMine': GetMyTimesheetInput,
+  'resource.timesheets.submit': SubmitTimesheetInput,
+  'resource.timesheets.list': ListTimesheetsInput,
+  'resource.timesheets.get': GetTimesheetInput,
+  'resource.timesheets.approve': ApproveTimesheetInput,
+  'resource.timesheets.reject': RejectTimesheetInput,
+  'resource.timesheets.reopen': ReopenTimesheetInput,
+};
+
+const EXPECTED_NO_INPUT_PATTERNS = ['resource.ping'] as const;
+
+it('covers all 32 message handlers against explicit per-pattern @Payload and no-input inventory', () => {
+  expect(findGatewayRpcIssues(controllers)).toEqual([]);
+
+  const discovered = new Map<
+    string,
+    ReturnType<typeof readPayloadParams>
+  >();
+  for (const controller of controllers) {
+    const prototype = controller.prototype as unknown as Record<string, object>;
+    for (const methodName of Object.getOwnPropertyNames(prototype)) {
+      if (methodName === 'constructor') continue;
+      const handler = prototype[methodName];
+      if (
+        typeof handler !== 'function' ||
+        Reflect.getMetadata(PATTERN_HANDLER_METADATA, handler) !==
+          PatternHandler.MESSAGE
+      )
+        continue;
+      const patterns = (Reflect.getMetadata(PATTERN_METADATA, handler) ??
+        []) as string[];
+      const payloadParams = readPayloadParams(prototype, methodName);
+      for (const pattern of patterns) {
+        expect(discovered.has(pattern)).toBe(false);
+        discovered.set(pattern, payloadParams);
+      }
+    }
+  }
+
+  expect([...discovered.keys()].sort()).toEqual(
+    [
+      ...Object.keys(EXPECTED_INPUT_HANDLERS),
+      ...EXPECTED_NO_INPUT_PATTERNS,
+    ].sort(),
+  );
+
+  for (const [pattern, expectedDto] of Object.entries(
+    EXPECTED_INPUT_HANDLERS,
+  )) {
+    const params = discovered.get(pattern) ?? [];
+    expect({ pattern, count: params.length }).toEqual({ pattern, count: 1 });
+    expect({
+      pattern,
+      data: params[0].data,
+      metatype: params[0].metatype,
+    }).toEqual({
+      pattern,
+      data: undefined,
+      metatype: expectedDto,
+    });
+  }
+
+  for (const pattern of EXPECTED_NO_INPUT_PATTERNS) {
+    const params = discovered.get(pattern) ?? [];
+    expect({ pattern, count: params.length }).toEqual({ pattern, count: 0 });
+  }
 });
+
 it.each<[new () => object, string, string]>([
   [UpdateProjectInput, 'projectId', 'name'],
   [UpdateTaskInput, 'taskId', 'title'],
@@ -53,29 +178,29 @@ it.each<[new () => object, string, string]>([
   },
 );
 
-it('rejects a MessagePattern without an input declaration at boot', async () => {
+it('rejects a MessagePattern with a non-class @Payload metatype during module instantiation', async () => {
   const { Controller, Module } = await import('@nestjs/common');
-  const { MessagePattern } = await import('@nestjs/microservices');
+  const { MessagePattern, Payload } = await import('@nestjs/microservices');
   const { Test } = await import('@nestjs/testing');
   const { GatewayRpcModule } =
     await import('@lib-infrastructure/gateway-rpc/worker');
   @Controller()
-  class MissingInputController {
-    @MessagePattern('missing.input')
-    handle() {
-      return true;
+  class InvalidPayloadController {
+    @MessagePattern('invalid.payload')
+    handle(@Payload() input: Record<string, unknown>) {
+      return input;
     }
   }
   @Module({
     imports: [GatewayRpcModule.forRoot()],
-    controllers: [MissingInputController],
+    controllers: [InvalidPayloadController],
   })
   class FixtureModule {}
-  const fixture = await Test.createTestingModule({
-    imports: [FixtureModule],
-  }).compile();
-  await expect(fixture.init()).rejects.toThrow('missing.input');
-  await fixture.close();
+  await expect(
+    Test.createTestingModule({
+      imports: [FixtureModule],
+    }).compile(),
+  ).rejects.toThrow('invalid.payload');
 });
 
 it('declares validators for every DTO field', async () => {

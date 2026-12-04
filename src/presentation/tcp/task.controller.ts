@@ -1,8 +1,7 @@
 import { Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
-import { MessagePattern } from '@nestjs/microservices';
+import { MessagePattern, Payload } from '@nestjs/microservices';
 import {
-  GatewayInput,
   CurrentActor,
   IdempotencyKey,
 } from '@lib-infrastructure/gateway-rpc/worker';
@@ -39,7 +38,7 @@ export class TaskController {
   ) {}
   @MessagePattern('resource.tasks.list')
   listTasks(
-    @GatewayInput(ListTasksInput) input: ListTasksInput,
+    @Payload() input: ListTasksInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     const { projectId, ...body } = input;
@@ -47,14 +46,14 @@ export class TaskController {
   }
   @MessagePattern('resource.tasks.listMine')
   listMyTasks(
-    @GatewayInput(ListMyTasksInput) input: ListMyTasksInput,
+    @Payload() input: ListMyTasksInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.queries.execute(new ListMyTasksQuery(actor, input));
   }
   @MessagePattern('resource.tasks.create')
   createTask(
-    @GatewayInput(CreateTaskInput) input: CreateTaskInput,
+    @Payload() input: CreateTaskInput,
     @CurrentActor() actor: GatewayActor,
     @IdempotencyKey() key: string | undefined,
   ) {
@@ -65,14 +64,14 @@ export class TaskController {
   }
   @MessagePattern('resource.tasks.get')
   getTask(
-    @GatewayInput(GetTaskInput) input: GetTaskInput,
+    @Payload() input: GetTaskInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.queries.execute(new GetTaskQuery(actor, input.taskId));
   }
   @MessagePattern('resource.tasks.update')
   updateTask(
-    @GatewayInput(UpdateTaskInput) input: UpdateTaskInput,
+    @Payload() input: UpdateTaskInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     const { taskId, ...body } = input;
@@ -80,7 +79,7 @@ export class TaskController {
   }
   @MessagePattern('resource.tasks.changeStatus')
   status(
-    @GatewayInput(ChangeTaskStatusInput) input: ChangeTaskStatusInput,
+    @Payload() input: ChangeTaskStatusInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -94,7 +93,7 @@ export class TaskController {
   }
   @MessagePattern('resource.tasks.assign')
   assign(
-    @GatewayInput(AssignTaskInput) input: AssignTaskInput,
+    @Payload() input: AssignTaskInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -103,7 +102,7 @@ export class TaskController {
   }
   @MessagePattern('resource.tasks.delete')
   deleteTask(
-    @GatewayInput(DeleteTaskInput) input: DeleteTaskInput,
+    @Payload() input: DeleteTaskInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(new DeleteTaskCommand(actor, input.taskId));

@@ -1,8 +1,7 @@
 import { Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
-import { MessagePattern } from '@nestjs/microservices';
+import { MessagePattern, Payload } from '@nestjs/microservices';
 import {
-  GatewayInput,
   CurrentActor,
   IdempotencyKey,
 } from '@lib-infrastructure/gateway-rpc/worker';
@@ -39,14 +38,14 @@ export class ProjectController {
   ) {}
   @MessagePattern('resource.projects.list')
   listProjects(
-    @GatewayInput(ListProjectsInput) input: ListProjectsInput,
+    @Payload() input: ListProjectsInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.queries.execute(new ListProjectsQuery(actor, input));
   }
   @MessagePattern('resource.projects.create')
   createProject(
-    @GatewayInput(CreateProjectInput) input: CreateProjectInput,
+    @Payload() input: CreateProjectInput,
     @CurrentActor() actor: GatewayActor,
     @IdempotencyKey() key: string | undefined,
   ) {
@@ -54,14 +53,14 @@ export class ProjectController {
   }
   @MessagePattern('resource.projects.get')
   getProject(
-    @GatewayInput(GetProjectInput) input: GetProjectInput,
+    @Payload() input: GetProjectInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.queries.execute(new GetProjectQuery(actor, input.projectId));
   }
   @MessagePattern('resource.projects.update')
   updateProject(
-    @GatewayInput(UpdateProjectInput) input: UpdateProjectInput,
+    @Payload() input: UpdateProjectInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     const { projectId, ...body } = input;
@@ -71,7 +70,7 @@ export class ProjectController {
   }
   @MessagePattern('resource.projects.archive')
   archive(
-    @GatewayInput(ArchiveProjectInput) input: ArchiveProjectInput,
+    @Payload() input: ArchiveProjectInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -80,7 +79,7 @@ export class ProjectController {
   }
   @MessagePattern('resource.projects.restore')
   restore(
-    @GatewayInput(RestoreProjectInput) input: RestoreProjectInput,
+    @Payload() input: RestoreProjectInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -89,7 +88,7 @@ export class ProjectController {
   }
   @MessagePattern('resource.projects.delete')
   deleteProject(
-    @GatewayInput(DeleteProjectInput) input: DeleteProjectInput,
+    @Payload() input: DeleteProjectInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -98,7 +97,7 @@ export class ProjectController {
   }
   @MessagePattern('resource.projects.setManager')
   setManager(
-    @GatewayInput(SetProjectManagerInput) input: SetProjectManagerInput,
+    @Payload() input: SetProjectManagerInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(

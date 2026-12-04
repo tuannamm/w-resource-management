@@ -1,8 +1,7 @@
 import { Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
-import { MessagePattern } from '@nestjs/microservices';
+import { MessagePattern, Payload } from '@nestjs/microservices';
 import {
-  GatewayInput,
   CurrentActor,
   IdempotencyKey,
 } from '@lib-infrastructure/gateway-rpc/worker';
@@ -27,14 +26,14 @@ export class MemberController {
   ) {}
   @MessagePattern('resource.projects.members.list')
   listMembers(
-    @GatewayInput(ListMembersInput) input: ListMembersInput,
+    @Payload() input: ListMembersInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.queries.execute(new ListMembersQuery(actor, input.projectId));
   }
   @MessagePattern('resource.projects.members.add')
   addMember(
-    @GatewayInput(AddMemberInput) input: AddMemberInput,
+    @Payload() input: AddMemberInput,
     @CurrentActor() actor: GatewayActor,
     @IdempotencyKey() key: string | undefined,
   ) {
@@ -44,7 +43,7 @@ export class MemberController {
   }
   @MessagePattern('resource.projects.members.remove')
   removeMember(
-    @GatewayInput(RemoveMemberInput) input: RemoveMemberInput,
+    @Payload() input: RemoveMemberInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(

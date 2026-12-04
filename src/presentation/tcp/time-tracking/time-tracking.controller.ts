@@ -1,8 +1,7 @@
 import { Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
-import { MessagePattern } from '@nestjs/microservices';
+import { MessagePattern, Payload } from '@nestjs/microservices';
 import {
-  GatewayInput,
   CurrentActor,
   IdempotencyKey,
 } from '@lib-infrastructure/gateway-rpc/worker';
@@ -47,7 +46,7 @@ export class TimeTrackingController {
   ) {}
   @MessagePattern('resource.timeEntries.create')
   create(
-    @GatewayInput(CreateTimeEntryInput) input: CreateTimeEntryInput,
+    @Payload() input: CreateTimeEntryInput,
     @CurrentActor() actor: GatewayActor,
     @IdempotencyKey() key: string | undefined,
   ) {
@@ -55,7 +54,7 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timeEntries.update')
   update(
-    @GatewayInput(UpdateTimeEntryInput) input: UpdateTimeEntryInput,
+    @Payload() input: UpdateTimeEntryInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     const { entryId, ...body } = input;
@@ -65,7 +64,7 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timeEntries.delete')
   delete(
-    @GatewayInput(DeleteTimeEntryInput) input: DeleteTimeEntryInput,
+    @Payload() input: DeleteTimeEntryInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -74,7 +73,7 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timeEntries.listMine')
   listMine(
-    @GatewayInput(ListMyTimeEntriesInput) input: ListMyTimeEntriesInput,
+    @Payload() input: ListMyTimeEntriesInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     const { from, to, ...page } = input;
@@ -84,8 +83,7 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timeEntries.listByProject')
   listByProject(
-    @GatewayInput(ListProjectTimeEntriesInput)
-    input: ListProjectTimeEntriesInput,
+    @Payload() input: ListProjectTimeEntriesInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     const { projectId, from, to, userId, ...page } = input;
@@ -95,7 +93,7 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timesheets.getMine')
   getMine(
-    @GatewayInput(GetMyTimesheetInput) input: GetMyTimesheetInput,
+    @Payload() input: GetMyTimesheetInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.queries.execute(
@@ -104,7 +102,7 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timesheets.submit')
   submit(
-    @GatewayInput(SubmitTimesheetInput) input: SubmitTimesheetInput,
+    @Payload() input: SubmitTimesheetInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -113,21 +111,21 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timesheets.list')
   list(
-    @GatewayInput(ListTimesheetsInput) input: ListTimesheetsInput,
+    @Payload() input: ListTimesheetsInput,
     @CurrentActor() _actor: GatewayActor,
   ) {
     return this.queries.execute(new ListTimesheetsQuery(input));
   }
   @MessagePattern('resource.timesheets.get')
   get(
-    @GatewayInput(GetTimesheetInput) input: GetTimesheetInput,
+    @Payload() input: GetTimesheetInput,
     @CurrentActor() _actor: GatewayActor,
   ) {
     return this.queries.execute(new GetTimesheetQuery(input.timesheetId));
   }
   @MessagePattern('resource.timesheets.approve')
   approve(
-    @GatewayInput(ApproveTimesheetInput) input: ApproveTimesheetInput,
+    @Payload() input: ApproveTimesheetInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -136,7 +134,7 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timesheets.reject')
   reject(
-    @GatewayInput(RejectTimesheetInput) input: RejectTimesheetInput,
+    @Payload() input: RejectTimesheetInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
@@ -145,7 +143,7 @@ export class TimeTrackingController {
   }
   @MessagePattern('resource.timesheets.reopen')
   reopen(
-    @GatewayInput(ReopenTimesheetInput) input: ReopenTimesheetInput,
+    @Payload() input: ReopenTimesheetInput,
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
