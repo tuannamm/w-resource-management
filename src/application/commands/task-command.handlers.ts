@@ -24,6 +24,10 @@ import {
   saveTask,
 } from '../resource-support';
 import { taskView } from '../resource-view';
+import type {
+  TaskCompletionPublisher,
+  TransactionRunner,
+} from '../ports/task-completion.ports';
 
 import {
   AssignTaskCommand,
@@ -130,24 +134,36 @@ export class ChangeTaskStatusHandler {
     private readonly projects: ProjectRepository,
     private readonly tasks: TaskRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
+    private readonly events: TaskCompletionPublisher,
   ) {}
   async execute({ actor, id, status, version }: ChangeTaskStatusCommand) {
-    const { task, project } = await loadTask(
-      this.projects,
-      this.tasks,
-      id,
-      actor,
-    );
-    requireActive(project);
-    requireTaskEditor(actor, project, task);
-    checkVersion(task.version, version);
-    if (
-      !changeTaskStatus(task.status, status, canManageProject(actor, project))
-    )
+    return this.uow.run(async () => {
+      const { task, project } = await loadTask(
+        this.projects,
+        this.tasks,
+        id,
+        actor,
+      );
+      requireActive(project);
+      requireTaskEditor(actor, project, task);
+      checkVersion(task.version, version);
+      if (
+        !changeTaskStatus(task.status, status, canManageProject(actor, project))
+      )
+        return taskView(task, project);
+      task.status = status;
+      await saveTask(this.tasks, this.clock, task, version);
+      if (status === 'done') {
+        await this.events.publish({
+          taskId: task.id,
+          projectId: task.projectId,
+          completedBy: actor.userId,
+          completedAt: task.updatedAt,
+        });
+      }
       return taskView(task, project);
-    task.status = status;
-    await saveTask(this.tasks, this.clock, task, version);
-    return taskView(task, project);
+    });
   }
 }
 

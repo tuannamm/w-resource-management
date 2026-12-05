@@ -1,3 +1,4 @@
+import type { UnitOfWork } from '@lib-infrastructure/database';
 import { paginate } from '@lib-infrastructure/database';
 import { Schema, type Connection, type Model } from 'mongoose';
 import type {
@@ -74,7 +75,10 @@ projectSchema.index({ 'members.userId': 1, name: 1, _id: 1 }, activeVi);
 projectSchema.index({ managerId: 1, key: 1, _id: 1 }, activeOnly);
 projectSchema.index({ 'members.userId': 1, key: 1, _id: 1 }, activeOnly);
 
-projectSchema.index({ managerId: 1, status: 1, createdAt: 1, _id: 1 }, activeOnly);
+projectSchema.index(
+  { managerId: 1, status: 1, createdAt: 1, _id: 1 },
+  activeOnly,
+);
 projectSchema.index(
   { 'members.userId': 1, status: 1, createdAt: 1, _id: 1 },
   activeOnly,
@@ -92,7 +96,10 @@ projectSchema.index(
 
 export class MongoProjectRepository implements ProjectRepository {
   private readonly model: Model<any>;
-  constructor(connection: Connection) {
+  constructor(
+    connection: Connection,
+    private readonly uow?: Pick<UnitOfWork, 'currentSession'>,
+  ) {
     this.model =
       connection.models.ResourceProject ??
       connection.model('ResourceProject', projectSchema);
@@ -108,6 +115,7 @@ export class MongoProjectRepository implements ProjectRepository {
   async find(id: string): Promise<Project | null> {
     const document = await this.model
       .findOne({ _id: id, deletedAt: null })
+      .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
     return document ? fromDocument<Project>(document) : null;
@@ -167,6 +175,7 @@ export class MongoProjectRepository implements ProjectRepository {
       .replaceOne(
         { _id: project.id, version: expectedVersion, deletedAt: null },
         toDocument(project),
+        { session: this.uow?.currentSession() },
       )
       .exec();
     return result.modifiedCount === 1;

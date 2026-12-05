@@ -1,0 +1,163 @@
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import { Test, type TestingModule } from '@nestjs/testing';
+import { CqrsModule, EventBus } from '@nestjs/cqrs';
+import {
+  DatabaseModule,
+  UnitOfWork,
+  getDatabaseConnectionToken,
+} from '@lib-infrastructure/database';
+import { EventPublishModule } from '@lib-infrastructure/events';
+import type { Connection } from 'mongoose';
+import { ChangeTaskStatusCommand } from '../src/application/commands/task.commands';
+import { NestChangeTaskStatusHandler } from '../src/presentation/cqrs/resource.handlers';
+import { TaskCompletedEvent } from '../src/infrastructure/events/task-completed.event';
+import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
+import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
+import type { Project } from '../src/domain/project/project';
+import type { Task } from '../src/domain/task/task';
+
+let testingModule: TestingModule;
+let connection: Connection;
+let uow: UnitOfWork;
+let tasks: MongoTaskRepository;
+let projects: MongoProjectRepository;
+let handler: NestChangeTaskStatusHandler;
+const now = '2026-12-05T09:00:00.000Z';
+const actor = { userId: randomUUID(), permissions: new Set<string>() };
+const projectId = randomUUID(),
+  taskId = randomUUID();
+const originalEnv = {
+  MONGODB_URI: process.env.MONGODB_URI,
+  SERVICE_NAME: process.env.SERVICE_NAME,
+  RABBITMQ_URI: process.env.RABBITMQ_URI,
+  RABBITMQ_QUEUE: process.env.RABBITMQ_QUEUE,
+};
+
+beforeAll(async () => {
+  const uri = new URL(process.env.W1_MONGO_URI!);
+  uri.pathname = `/event_rollback_${randomUUID().replaceAll('-', '')}`;
+  Object.assign(process.env, {
+    MONGODB_URI: uri.toString(),
+    SERVICE_NAME: 'w-resource-management',
+    RABBITMQ_URI: 'amqp://guest:guest@127.0.0.1:5672',
+    RABBITMQ_QUEUE: 'event-rollback',
+  });
+  testingModule = await Test.createTestingModule({
+    imports: [
+      CqrsModule.forRoot(),
+      DatabaseModule,
+      EventPublishModule.forRoot({ relay: { intervalMs: 60000 } }),
+      EventPublishModule.forFeature([TaskCompletedEvent]),
+    ],
+  })
+    .compile();
+  await testingModule.init();
+  connection = testingModule.get(getDatabaseConnectionToken());
+  uow = testingModule.get(UnitOfWork);
+  projects = new MongoProjectRepository(connection, uow);
+  tasks = new MongoTaskRepository(connection, uow);
+  await projects.ensureIndexes();
+  await tasks.ensureIndexes();
+  handler = new NestChangeTaskStatusHandler(
+    projects,
+    tasks,
+    { now: () => now },
+    uow,
+    testingModule.get(EventBus),
+  );
+});
+
+afterAll(async () => {
+  try {
+    await connection?.dropDatabase();
+  } finally {
+    await testingModule?.close();
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
+beforeEach(async () => {
+  await connection.collection('event_outbox').deleteMany({});
+  await connection.collection('tasks').deleteMany({});
+  await connection.collection('projects').deleteMany({});
+  await projects.create({
+    id: projectId,
+    key: 'EV3',
+    name: 'Rollback',
+    status: 'active',
+    managerId: actor.userId,
+    managerAssignedBy: actor.userId,
+    managerAssignedAt: now,
+    members: [],
+    createdBy: actor.userId,
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+    deletedAt: null,
+  } as Project);
+  await tasks.create({
+    id: taskId,
+    projectId,
+    number: 1,
+    title: 'Complete atomically',
+    status: 'in_review',
+    priority: 'medium',
+    assigneeId: actor.userId,
+    reporterId: actor.userId,
+    labels: [],
+    createdBy: actor.userId,
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+    deletedAt: null,
+  } as Task);
+});
+
+it('rolls back both the saved task and staged outbox row when work fails before commit', async () => {
+  await expect(
+    uow.run(async () => {
+      await handler.execute(new ChangeTaskStatusCommand(actor, taskId, 'done'));
+      expect((await tasks.find(taskId))?.status).toBe('done');
+      uow.beforeCommit(async () => {
+        expect(
+          await connection
+            .collection('event_outbox')
+            .countDocuments({}, { session: uow.currentSession() }),
+        ).toBe(1);
+        throw new Error('failure after save and publish');
+      });
+    }),
+  ).rejects.toThrow('failure after save and publish');
+  expect(await tasks.find(taskId)).toMatchObject({
+    status: 'in_review',
+    version: 1,
+    updatedAt: now,
+  });
+  expect(await connection.collection('event_outbox').countDocuments({})).toBe(
+    0,
+  );
+});
+
+it('commits exactly one completion row and does not add another on a repeated done command', async () => {
+  await handler.execute(new ChangeTaskStatusCommand(actor, taskId, 'done'));
+  await handler.execute(new ChangeTaskStatusCommand(actor, taskId, 'done'));
+  expect(await tasks.find(taskId)).toMatchObject({
+    status: 'done',
+    version: 2,
+  });
+  const rows = await connection
+    .collection('event_outbox')
+    .find({ source: 'w-resource-management' })
+    .toArray();
+  expect(rows).toHaveLength(1);
+  expect(rows[0].envelope.data).toEqual({
+    taskId,
+    projectId,
+    completedBy: actor.userId,
+    completedAt: now,
+  });
+});

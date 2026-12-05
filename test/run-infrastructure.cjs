@@ -1,6 +1,7 @@
 const { spawnSync } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { resolve } = require('node:path');
+const { startMongoReplicaSet, withDatabaseName } = require('@lib-infrastructure/database/testing');
 const mode = process.argv[2];
 const ids = [];
 const env = { ...process.env };
@@ -26,11 +27,10 @@ async function wait(check, label) {
 }
 (async () => {
   try {
-    const mongo = start('mongo:8', 27017);
-    const uri = `mongodb://127.0.0.1:${mongo}/`;
-    Object.assign(env, { IDENTITY_TEST_MONGO_URI: uri, AUTHORIZATION_TEST_MONGO_URI: uri, W1_MONGO_URI: uri + 'resource_w1_test', TIME_TRACKING_MONGO_URI: uri });
-    const { MongoClient } = require('mongodb');
-    await wait(async () => { const client = new MongoClient(uri, { serverSelectionTimeoutMS: 500 }); try { await client.connect(); return true; } finally { await client.close(); } }, 'MongoDB');
+    const mongo = await startMongoReplicaSet({ image: 'mongo:8', label });
+    ids.push(mongo.containerId);
+    const uri = mongo.uri;
+    Object.assign(env, { IDENTITY_TEST_MONGO_URI: uri, AUTHORIZATION_TEST_MONGO_URI: uri, W1_MONGO_URI: withDatabaseName(uri, 'resource_w1_test'), TIME_TRACKING_MONGO_URI: uri });
     if (mode === 'e2e') {
       const rabbit = start('rabbitmq:3.13-management', 5672);
       const keycloak = start('quay.io/keycloak/keycloak:26.0', 8080, ['-e', 'KEYCLOAK_ADMIN=admin', '-e', 'KEYCLOAK_ADMIN_PASSWORD=admin'], ['start-dev']);

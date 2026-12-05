@@ -1,10 +1,13 @@
 import { HealthModule, ServiceDiscoveryModule } from '@lib-infrastructure/core';
 import {
   DatabaseModule,
+  UnitOfWork,
   createDatabaseIndicator,
   getDatabaseConnectionToken,
   type DatabaseConnection,
 } from '@lib-infrastructure/database';
+import { EventPublishModule } from '@lib-infrastructure/events';
+import { TaskCompletedEvent } from './infrastructure/events/task-completed.event';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { CqrsModule } from '@nestjs/cqrs';
@@ -37,13 +40,15 @@ import { TimeTrackingModule } from './time-tracking.module';
         PORT: '4004',
         RESOURCE_HOST: '127.0.0.1',
         HEALTH_PORT: '9004',
-        SERVICE_NAME: 'w-resource-management',
         REGISTRY_URL: 'http://localhost:8500',
-        MONGODB_URI: 'mongodb://localhost:27017/project-management',
+        MONGODB_URI:
+          'mongodb://admin:admin123@localhost:27017/project-management?authSource=admin&replicaSet=rs0&directConnection=true',
         ...env,
       }),
     }),
     DatabaseModule,
+    EventPublishModule.forRoot(),
+    EventPublishModule.forFeature([TaskCompletedEvent]),
     TimeTrackingModule,
     ServiceDiscoveryModule.forRoot(),
     HealthModule.forRootAsync({
@@ -63,18 +68,18 @@ import { TimeTrackingModule } from './time-tracking.module';
   providers: [
     {
       provide: PROJECT_REPOSITORY,
-      inject: [getDatabaseConnectionToken()],
-      useFactory: async (connection: DatabaseConnection) => {
-        const repository = new MongoProjectRepository(connection);
+      inject: [getDatabaseConnectionToken(), UnitOfWork],
+      useFactory: async (connection: DatabaseConnection, uow: UnitOfWork) => {
+        const repository = new MongoProjectRepository(connection, uow);
         await repository.ensureIndexes();
         return repository;
       },
     },
     {
       provide: TASK_REPOSITORY,
-      inject: [getDatabaseConnectionToken()],
-      useFactory: async (connection: DatabaseConnection) => {
-        const repository = new MongoTaskRepository(connection);
+      inject: [getDatabaseConnectionToken(), UnitOfWork],
+      useFactory: async (connection: DatabaseConnection, uow: UnitOfWork) => {
+        const repository = new MongoTaskRepository(connection, uow);
         await repository.ensureIndexes();
         return repository;
       },

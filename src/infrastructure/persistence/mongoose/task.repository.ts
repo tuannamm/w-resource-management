@@ -1,3 +1,4 @@
+import type { UnitOfWork } from '@lib-infrastructure/database';
 import { MAX_FLAT_OR_BRANCHES, paginate } from '@lib-infrastructure/database';
 import { Schema, type Connection, type Model } from 'mongoose';
 import type {
@@ -82,7 +83,10 @@ const counterSchema = new Schema(
 export class MongoTaskRepository implements TaskRepository {
   private readonly model: Model<any>;
   private readonly counter: Model<any>;
-  constructor(connection: Connection) {
+  constructor(
+    connection: Connection,
+    private readonly uow?: Pick<UnitOfWork, 'currentSession'>,
+  ) {
     this.model =
       connection.models.ResourceTask ??
       connection.model('ResourceTask', taskSchema);
@@ -103,6 +107,7 @@ export class MongoTaskRepository implements TaskRepository {
   async find(id: string): Promise<Task | null> {
     const document = await this.model
       .findOne({ _id: id, deletedAt: null })
+      .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
     return document ? fromDocument<Task>(document) : null;
@@ -185,6 +190,7 @@ export class MongoTaskRepository implements TaskRepository {
       .replaceOne(
         { _id: task.id, version: expectedVersion, deletedAt: null },
         toDocument(task),
+        { session: this.uow?.currentSession() },
       )
       .exec();
     return result.modifiedCount === 1;

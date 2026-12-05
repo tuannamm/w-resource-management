@@ -1,5 +1,7 @@
 import { Inject } from '@nestjs/common';
-import { CommandHandler, QueryHandler } from '@nestjs/cqrs';
+import { CommandHandler, EventBus, QueryHandler } from '@nestjs/cqrs';
+import { UnitOfWork } from '@lib-infrastructure/database';
+import { TaskCompletedEvent } from '../../infrastructure/events/task-completed.event';
 import {
   AddProjectMemberHandler,
   RemoveProjectMemberHandler,
@@ -216,8 +218,12 @@ export class NestChangeTaskStatusHandler extends ChangeTaskStatusHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(TASK_REPOSITORY) tasks: TaskRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
+    eventBus: EventBus,
   ) {
-    super(projects, tasks, clock);
+    super(projects, tasks, clock, uow, {
+      publish: (data) => eventBus.publish(new TaskCompletedEvent(data)),
+    });
   }
 }
 @CommandHandler(AssignTaskCommand)

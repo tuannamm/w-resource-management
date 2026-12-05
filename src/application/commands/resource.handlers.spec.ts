@@ -205,6 +205,8 @@ function setup() {
         projectRepo,
         taskRepo,
         clock,
+        { run: (fn) => fn() },
+        { publish: () => undefined },
       ),
       AssignTask: new AssignTaskHandler(projectRepo, taskRepo, clock),
       DeleteTask: new DeleteTaskHandler(projectRepo, taskRepo, clock),

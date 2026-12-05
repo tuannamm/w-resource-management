@@ -368,6 +368,7 @@ export async function startResourceStack({ onMismatch } = {}) {
       users,
       request,
       close,
+      mongoUri: dbUri.toString(),
       get lastRequest() {
         return lastRequest;
       },
