@@ -11,7 +11,10 @@
     "experimentalDecorators": true,
     "allowSyntheticDefaultImports": true,
     "target": "ES2023",
-    "types": ["node", "jest"],
+    "types": [
+      "node",
+      "jest"
+    ],
     "sourceMap": true,
     "outDir": "./dist",
     "incremental": true,
@@ -32,6 +35,17 @@
     },
     {
       "path": "../lib-infrastructure/libs/core"
+    },
+    {
+      "path": "../lib-infrastructure/libs/jest-preset"
     }
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "test",
+    "**/*.spec.ts",
+    "**/*.e2e.spec.ts",
+    "**/*.integration.spec.ts"
   ]
 }

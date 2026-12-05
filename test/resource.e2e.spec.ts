@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { startResourceStack } from './helpers/resource-stack.mjs';
+import { startResourceStack } from './helpers/resource-stack';
 
 function addDays(date, amount) {
   const value = new Date(`${date}T00:00:00Z`);

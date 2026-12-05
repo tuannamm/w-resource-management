@@ -6,16 +6,16 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",
-    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.{ts,mjs}\"",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
     "start:prod": "node dist/main",
     "lint": "oxlint src/ test/",
-    "test": "NODE_OPTIONS=--experimental-vm-modules jest",
-    "test:watch": "NODE_OPTIONS=--experimental-vm-modules jest --watch",
-    "test:cov": "NODE_OPTIONS=--experimental-vm-modules jest --coverage --runInBand",
-    "test:mongo": "NODE_OPTIONS=--experimental-vm-modules jest --config test/jest-mongo.config.cjs --runInBand",
-    "test:e2e": "NODE_OPTIONS=--experimental-vm-modules jest --config test/jest-e2e.config.cjs --runInBand"
+    "test": "node -e \"require('@lib-infrastructure/jest-preset/run-jest')\" -- --config jest.config.cjs",
+    "test:watch": "node -e \"require('@lib-infrastructure/jest-preset/run-jest')\" -- --config jest.config.cjs --watch",
+    "test:cov": "node -e \"require('@lib-infrastructure/jest-preset/run-jest')\" -- --config jest.config.cjs --coverage --runInBand",
+    "test:e2e": "node test/run-infrastructure.cjs e2e",
+    "test:integration": "node test/run-infrastructure.cjs integration"
   },
   "dependencies": {
     "@lib-infrastructure/core": "^0.0.1",
@@ -50,7 +50,8 @@
     "ts-loader": "^9.5.2",
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
-    "typescript": "^6.0.2"
+    "typescript": "^6.0.2",
+    "@lib-infrastructure/jest-preset": "^0.0.1"
   },
   "engines": {
     "node": ">=24.9.0"
@@ -58,27 +59,34 @@
   "nx": {
     "targets": {
       "test:cov": {
-        "dependsOn": [
-          "^build"
-        ],
+        "dependsOn": [],
         "cache": false
       },
       "test:watch": {
-        "dependsOn": [
-          "^build"
-        ],
-        "cache": false
-      },
-      "test:mongo": {
-        "dependsOn": [
-          "^build"
-        ],
+        "dependsOn": [],
         "cache": false
       },
       "test:e2e": {
         "dependsOn": [
-          "build"
+          "build",
+          {
+            "projects": [
+              "api-gateway",
+              "w-authorization",
+              "service-discovery",
+              "w-identity"
+            ],
+            "target": "build"
+          }
         ],
+        "cache": false
+      },
+      "test": {
+        "dependsOn": [],
+        "cache": false
+      },
+      "test:integration": {
+        "dependsOn": [],
         "cache": false
       }
     }

@@ -6,11 +6,9 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const appDir = fileURLToPath(new URL('../../', import.meta.url));
+const appDir = path.resolve(__dirname, '../..');
 const sibling = (name) => path.resolve(appDir, '..', name);
-const require = createRequire(import.meta.url);
 const gatewayRequire = createRequire(
   path.join(sibling('api-gateway'), 'package.json'),
 );
@@ -242,7 +240,7 @@ export async function startResourceStack({ onMismatch } = {}) {
     }
     const { createRegistryApp } =
       await import('../../../service-discovery/dist/create-app.js');
-    const registryPort = Number(process.env.RESOURCE_E2E_REGISTRY_PORT ?? 8500);
+    const registryPort = Number(process.env.RESOURCE_E2E_REGISTRY_PORT ?? (await freePort()));
     registry = await createRegistryApp(
       { config: { port: registryPort, leaseTtlMs: 5000, bodyLimit: '64kb' } },
       false,

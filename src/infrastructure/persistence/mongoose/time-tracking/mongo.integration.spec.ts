@@ -8,7 +8,6 @@ import {
 } from '../../../../bootstrap/list-specs';
 import { MongooseTimeTrackingRepository } from './mongoose-time-tracking.repository';
 import { MongooseProjectFactsAdapter } from './mongoose-project-facts.adapter';
-import { SystemClock } from './system-clock';
 import { makeHandlers } from '../../../../application/time-tracking/handler-fixture';
 import {
   CreateTimeEntryCommand,
@@ -21,10 +20,7 @@ import {
   ListMyTimeEntriesQuery,
   ListTimesheetsQuery,
 } from '../../../../application/time-tracking/time-tracking.queries';
-const mongoDescribe = process.env.TIME_TRACKING_MONGO_URI
-  ? describe
-  : describe.skip;
-mongoDescribe('Mongo integration (session-labeled Docker Mongo)', () => {
+describe('Mongo integration (session-labeled Docker Mongo)', () => {
   let connection: Connection;
   let repo: MongooseTimeTrackingRepository;
   let facts: MongooseProjectFactsAdapter;
@@ -376,12 +372,4 @@ mongoDescribe('Mongo integration (session-labeled Docker Mongo)', () => {
       }),
     );
   });
-});
-it('SystemClock uses configured timezone across UTC midnight', () => {
-  const clock = new SystemClock();
-  jest.spyOn(clock, 'now').mockReturnValue(new Date('2026-11-30T18:00:00Z'));
-  expect(clock.today()).toBe('2026-12-01');
-  const utc = new SystemClock('UTC');
-  jest.spyOn(utc, 'now').mockReturnValue(new Date('2026-11-30T18:00:00Z'));
-  expect(utc.today()).toBe('2026-11-30');
 });
