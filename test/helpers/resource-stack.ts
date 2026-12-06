@@ -265,7 +265,7 @@ export async function startResourceStack({ onMismatch } = {}) {
       RABBITMQ_EXCHANGE: `${realm}.events`,
       RABBITMQ_DLX: `${realm}.dlx`,
       RABBITMQ_DLQ: `${realm}.dlq`,
-      RABBITMQ_RETRY_COUNT: '0',
+      RABBITMQ_RETRY_DELAYS_MS: 'none',
       BOOTSTRAP_ADMIN_USER_ID: users.admin.id,
     };
     for (const [name, hostKey] of [
