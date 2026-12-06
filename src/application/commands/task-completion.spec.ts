@@ -14,6 +14,7 @@ const actor = { userId: 'manager', permissions: new Set<string>() };
 function fixture(status: Task['status']) {
   let inTransaction = false;
   const task = {
+    title: 'Task title',
     id: 'task',
     projectId: 'project',
     status,
@@ -21,6 +22,7 @@ function fixture(status: Task['status']) {
     deletedAt: null,
   } as Task;
   const project = {
+    name: 'Project name',
     id: 'project',
     managerId: actor.userId,
     status: 'active',
@@ -70,6 +72,8 @@ it('publishes the thin completion data after saving in_review -> done inside the
   );
   expect(publish).toHaveBeenCalledTimes(1);
   expect(publish).toHaveBeenCalledWith({
+    taskTitle: 'Task title',
+    projectName: 'Project name',
     taskId: 'task',
     projectId: 'project',
     completedBy: 'manager',

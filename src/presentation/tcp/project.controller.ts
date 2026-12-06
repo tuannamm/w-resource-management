@@ -1,3 +1,6 @@
+import type { Page } from '@lib-infrastructure/pagination';
+import { ListProjectActivitiesHandler } from '../cqrs/project-activities';
+import { ListProjectActivitiesInput } from './dto/project-activities.dto';
 import { Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { MessagePattern, Payload } from '@nestjs/microservices';
@@ -35,7 +38,15 @@ export class ProjectController {
   constructor(
     private readonly commands: CommandBus,
     private readonly queries: QueryBus,
+    private readonly activities: ListProjectActivitiesHandler,
   ) {}
+  @MessagePattern('projects.activities.list')
+  listActivities(
+    @Payload() input: ListProjectActivitiesInput,
+    @CurrentActor() actor: GatewayActor,
+  ): Promise<Page<unknown>> {
+    return this.activities.execute(actor, input);
+  }
   @MessagePattern('resource.projects.list')
   listProjects(
     @Payload() input: ListProjectsInput,

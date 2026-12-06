@@ -15,6 +15,8 @@ it('declares the v1 task.completed contract and preserves request context', () =
   process.env.SERVICE_NAME = 'w-resource-management';
   const requestId = randomUUID();
   const data = {
+    taskTitle: 'Complete task',
+    projectName: 'Project',
     taskId: randomUUID(),
     projectId: randomUUID(),
     completedBy: randomUUID(),
@@ -32,11 +34,17 @@ it('declares the v1 task.completed contract and preserves request context', () =
     correlationId: requestId,
     data,
   });
+  expect(event.activity).toEqual({
+    target: { type: 'task', id: data.taskId, label: data.taskTitle },
+    scope: { projectId: data.projectId, label: data.projectName },
+  });
   expect(routingKeyOf(TaskCompletedEvent)).toBe('task.completed');
 });
 
 it('validates the thin completion data', async () => {
   const data = {
+    taskTitle: 'Complete task',
+    projectName: 'Project',
     taskId: randomUUID(),
     projectId: randomUUID(),
     completedBy: randomUUID(),
@@ -52,3 +60,15 @@ it('validates the thin completion data', async () => {
     expect(errors.map((error) => error.property)).toContain(field);
   }
 });
+
+it.each(['taskTitle', 'projectName'])(
+  'rejects missing or blank %s',
+  async (field) => {
+    for (const value of [undefined, '', ' ', 'x'.repeat(201)]) {
+      const errors = await validate(
+        plainToInstance(TaskCompletedData, { [field]: value }),
+      );
+      expect(errors.map((e) => e.property)).toContain(field);
+    }
+  },
+);

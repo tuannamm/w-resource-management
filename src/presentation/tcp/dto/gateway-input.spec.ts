@@ -1,3 +1,4 @@
+import { ListProjectActivitiesInput } from './project-activities.dto';
 import 'reflect-metadata';
 import {
   PATTERN_HANDLER_METADATA,
@@ -59,6 +60,7 @@ const controllers = [
 ];
 
 const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
+  'projects.activities.list': ListProjectActivitiesInput,
   'resource.projects.list': ListProjectsInput,
   'resource.projects.create': CreateProjectInput,
   'resource.projects.get': GetProjectInput,
@@ -94,7 +96,7 @@ const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
 
 const EXPECTED_NO_INPUT_PATTERNS = ['resource.ping'] as const;
 
-it('covers all 32 message handlers against explicit per-pattern @Payload and no-input inventory', () => {
+it('covers all 33 message handlers against explicit per-pattern @Payload and no-input inventory', () => {
   expect(findGatewayRpcIssues(controllers)).toEqual([]);
 
   const discovered = new Map<

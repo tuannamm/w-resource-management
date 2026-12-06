@@ -85,11 +85,18 @@ it('completes a task through the gateway and relays exactly one correlated task.
       action: 'completed',
       version: 1,
       source: 'w-resource-management',
+      actor: { type: 'user', id: users.senior.id },
+      activity: {
+        target: { type: 'task', id: task.id, label: task.title },
+        scope: { projectId: project.id, label: project.name },
+      },
       correlationId: requestId,
       occurredAt: expect.stringMatching(
         /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
       ),
       data: {
+        taskTitle: task.title,
+        projectName: project.name,
         taskId: task.id,
         projectId: project.id,
         completedBy: users.senior.id,

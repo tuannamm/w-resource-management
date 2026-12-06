@@ -156,6 +156,8 @@ export class ChangeTaskStatusHandler {
       await saveTask(this.tasks, this.clock, task, version);
       if (status === 'done') {
         await this.events.publish({
+          taskTitle: task.title,
+          projectName: project.name,
           taskId: task.id,
           projectId: task.projectId,
           completedBy: actor.userId,

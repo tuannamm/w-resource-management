@@ -1,4 +1,7 @@
-import { HealthModule, ServiceDiscoveryModule } from '@lib-infrastructure/core';
+import { ListProjectActivitiesHandler } from './presentation/cqrs/project-activities';
+import { DiscoveredActivityLogClient } from './infrastructure/activity-log.client';
+import { HealthModule } from '@lib-infrastructure/core';
+import { ServiceDiscoveryModule } from '@org/service-discovery-client';
 import {
   DatabaseModule,
   UnitOfWork,
@@ -66,6 +69,13 @@ import { TimeTrackingModule } from './time-tracking.module';
     MemberController,
   ],
   providers: [
+    DiscoveredActivityLogClient,
+    {
+      provide: ListProjectActivitiesHandler,
+      inject: [PROJECT_REPOSITORY, DiscoveredActivityLogClient],
+      useFactory: (projects, client) =>
+        new ListProjectActivitiesHandler(projects, client),
+    },
     {
       provide: PROJECT_REPOSITORY,
       inject: [getDatabaseConnectionToken(), UnitOfWork],

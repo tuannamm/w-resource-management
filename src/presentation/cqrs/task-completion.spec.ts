@@ -30,6 +30,8 @@ it('publishes TaskCompletedEvent through CQRS while UnitOfWork is active', async
       expect(active).toBe(true);
       expect(event).toBeInstanceOf(TaskCompletedEvent);
       expect(event.data).toEqual({
+        taskTitle: 'Task title',
+        projectName: 'Project name',
         taskId,
         projectId,
         completedBy: actor.userId,
@@ -39,6 +41,7 @@ it('publishes TaskCompletedEvent through CQRS while UnitOfWork is active', async
     const handler = new NestChangeTaskStatusHandler(
       {
         find: async () => ({
+          name: 'Project name',
           id: projectId,
           managerId: actor.userId,
           status: 'active',
@@ -48,6 +51,7 @@ it('publishes TaskCompletedEvent through CQRS while UnitOfWork is active', async
       } as unknown as ProjectRepository,
       {
         find: async () => ({
+          title: 'Task title',
           id: taskId,
           projectId,
           status: 'in_review',

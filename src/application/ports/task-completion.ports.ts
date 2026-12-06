@@ -3,6 +3,8 @@ export interface TransactionRunner {
 }
 
 export interface TaskCompletedData {
+  taskTitle: string;
+  projectName: string;
   taskId: string;
   projectId: string;
   completedBy: string;

@@ -50,8 +50,7 @@ beforeAll(async () => {
       EventPublishModule.forRoot({ relay: { intervalMs: 60000 } }),
       EventPublishModule.forFeature([TaskCompletedEvent]),
     ],
-  })
-    .compile();
+  }).compile();
   await testingModule.init();
   connection = testingModule.get(getDatabaseConnectionToken());
   uow = testingModule.get(UnitOfWork);
@@ -154,7 +153,10 @@ it('commits exactly one completion row and does not add another on a repeated do
     .find({ source: 'w-resource-management' })
     .toArray();
   expect(rows).toHaveLength(1);
+  expect(rows[0].envelope.activity).toEqual({target:{type:'task',id:taskId,label:'Complete atomically'},scope:{projectId,label:'Rollback'}});
   expect(rows[0].envelope.data).toEqual({
+    taskTitle: 'Complete atomically',
+    projectName: 'Rollback',
     taskId,
     projectId,
     completedBy: actor.userId,
