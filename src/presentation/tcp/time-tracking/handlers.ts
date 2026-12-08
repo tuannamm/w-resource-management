@@ -1,10 +1,13 @@
 import { Inject } from '@nestjs/common';
-import { CommandHandler, QueryHandler } from '@nestjs/cqrs';
+import { CommandHandler, EventBus, QueryHandler } from '@nestjs/cqrs';
+import { UnitOfWork } from '@lib-infrastructure/database';
+import { TimesheetSubmittedEvent } from '../../../infrastructure/events/timesheet-submitted.event';
 import {
   Clock,
   IdGenerator,
   ProjectFactsPort,
   TimeTrackingRepository,
+  UserLabelReaderPort,
 } from '../../../application/time-tracking/ports';
 import * as Commands from '../../../application/time-tracking/time-tracking.commands';
 import * as Queries from '../../../application/time-tracking/time-tracking.queries';
@@ -54,41 +57,13 @@ export class NestSubmitTimesheetHandler
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(Clock) clock: Clock,
     @Inject(IdGenerator) ids: IdGenerator,
+    uow: UnitOfWork,
+    @Inject(UserLabelReaderPort) userLabels: UserLabelReaderPort,
+    eventBus: EventBus,
   ) {
-    super(repository, clock, ids);
-  }
-}
-@CommandHandler(Commands.ApproveTimesheetCommand)
-export class NestApproveTimesheetHandler
-  extends CommandHandlers.ApproveTimesheetHandler
-{
-  constructor(
-    @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
-    @Inject(Clock) clock: Clock,
-  ) {
-    super(repository, clock);
-  }
-}
-@CommandHandler(Commands.RejectTimesheetCommand)
-export class NestRejectTimesheetHandler
-  extends CommandHandlers.RejectTimesheetHandler
-{
-  constructor(
-    @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
-    @Inject(Clock) clock: Clock,
-  ) {
-    super(repository, clock);
-  }
-}
-@CommandHandler(Commands.ReopenTimesheetCommand)
-export class NestReopenTimesheetHandler
-  extends CommandHandlers.ReopenTimesheetHandler
-{
-  constructor(
-    @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
-    @Inject(Clock) clock: Clock,
-  ) {
-    super(repository, clock);
+    super(repository, clock, ids, uow, userLabels, {
+      publish: (data) => eventBus.publish(new TimesheetSubmittedEvent(data)),
+    });
   }
 }
 @QueryHandler(Queries.ListMyTimeEntriesQuery)
@@ -145,9 +120,6 @@ export const TIME_TRACKING_HANDLERS = [
   NestUpdateTimeEntryHandler,
   NestDeleteTimeEntryHandler,
   NestSubmitTimesheetHandler,
-  NestApproveTimesheetHandler,
-  NestRejectTimesheetHandler,
-  NestReopenTimesheetHandler,
   NestListMyTimeEntriesHandler,
   NestListProjectTimeEntriesHandler,
   NestGetMyTimesheetHandler,

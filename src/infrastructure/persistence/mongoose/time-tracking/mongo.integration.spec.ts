@@ -14,7 +14,6 @@ import {
   UpdateTimeEntryCommand,
   DeleteTimeEntryCommand,
   SubmitTimesheetCommand,
-  RejectTimesheetCommand,
 } from '../../../../application/time-tracking/time-tracking.commands';
 import {
   ListMyTimeEntriesQuery,
@@ -182,12 +181,17 @@ describe('Mongo integration (session-labeled Docker Mongo)', () => {
         new UpdateTimeEntryCommand(actor, entry.id, { workDate: '2026-11-23' }),
       ),
     ).rejects.toThrow(expect.objectContaining({ code: 'TIMESHEET_LOCKED' }));
-    await handlers.reject.execute(
-      new RejectTimesheetCommand(
-        { userId: randomUUID(), permissions: new Set() },
-        sheet.id!,
-        'fix',
-      ),
+    const storedSheet = (await repo.sheet(sheet.id!))!;
+    await repo.saveSheet(
+      {
+        ...storedSheet,
+        status: 'rejected',
+        reviewedBy: randomUUID(),
+        reviewedAt: new Date('2026-12-01T00:00:00Z'),
+        reviewNote: 'fix',
+        version: storedSheet.version + 1,
+      },
+      storedSheet.version,
     );
     await handlers.delete.execute(new DeleteTimeEntryCommand(actor, entry.id));
     expect(await repo.entry(entry.id, userId)).toBeNull();

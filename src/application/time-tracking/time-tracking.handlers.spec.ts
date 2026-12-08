@@ -1,13 +1,16 @@
-import { FakeClock, FakeFacts, FakeIds, FakeRepository } from './fakes.spec';
+import {
+  FakeClock,
+  FakeFacts,
+  FakeIds,
+  FakeRepository,
+  FakeUserLabels,
+} from './fakes.spec';
 import { makeHandlers } from './handler-fixture';
 import {
   CreateTimeEntryCommand,
   UpdateTimeEntryCommand,
   DeleteTimeEntryCommand,
   SubmitTimesheetCommand,
-  ApproveTimesheetCommand,
-  RejectTimesheetCommand,
-  ReopenTimesheetCommand,
 } from './time-tracking.commands';
 import {
   ListProjectTimeEntriesQuery,
@@ -15,6 +18,7 @@ import {
   GetTimesheetQuery,
   ListTimesheetsQuery,
 } from './time-tracking.queries';
+import type { TimesheetSubmittedPayload } from '../ports/task-completion.ports';
 const owner = { userId: 'owner', permissions: new Set<string>() };
 const outsider = { userId: 'outside', permissions: new Set<string>() };
 const input = {
@@ -24,11 +28,22 @@ const input = {
 };
 let repo: FakeRepository;
 let facts: FakeFacts;
+let userLabels: FakeUserLabels;
+let published: TimesheetSubmittedPayload[];
 let handlers: ReturnType<typeof makeHandlers>;
 beforeEach(() => {
   repo = new FakeRepository();
   facts = new FakeFacts();
-  handlers = makeHandlers(repo, facts, new FakeClock(), new FakeIds());
+  userLabels = new FakeUserLabels();
+  published = [];
+  handlers = makeHandlers(repo, facts, new FakeClock(), new FakeIds(), {
+    userLabels,
+    events: {
+      publish: (data) => {
+        published.push(data);
+      },
+    },
+  });
 });
 it('creates defaults and returns the same entry on retry even after the week locks', async () => {
   const first = await handlers.create.execute(
@@ -59,7 +74,8 @@ it('makes a virtual draft with seven days without writing it', async () => {
   expect(Object.keys(sheet.dailyMinutes)).toHaveLength(7);
   expect(repo.sheetRows.size).toBe(0);
 });
-it('submits an empty week and follows reject/resubmit/approve/reopen', async () => {
+it('submits an empty week, publishes timesheet.submitted with resolved userLabel, and allows resubmission after rejection', async () => {
+  userLabels.labels.set(owner.userId, 'Alice Nguyen');
   const first = await handlers.submit.execute(
     new SubmitTimesheetCommand(owner, '2026-11-30'),
   );
@@ -68,45 +84,50 @@ it('submits an empty week and follows reject/resubmit/approve/reopen', async () 
     version: 1,
     totalMinutes: 0,
   });
-  const id = first.id!;
-  await handlers.reject.execute(
-    new RejectTimesheetCommand(outsider, id, 'fix'),
-  );
+  expect(published).toEqual([
+    {
+      timesheetId: first.id,
+      userId: owner.userId,
+      weekStart: '2026-11-30',
+      userLabel: 'Alice Nguyen',
+    },
+  ]);
+  const stored = repo.sheetRows.get(first.id!)!;
+  repo.sheetRows.set(first.id!, {
+    ...stored,
+    status: 'rejected',
+    reviewedBy: outsider.userId,
+    reviewedAt: new Date('2026-12-01T00:00:00Z'),
+    reviewNote: 'fix',
+    version: 2,
+  });
+  userLabels.labels.delete(owner.userId);
   const submitted = await handlers.submit.execute(
     new SubmitTimesheetCommand(owner, '2026-11-30'),
   );
   expect(submitted).not.toHaveProperty('reviewNote');
-  await handlers.approve.execute(new ApproveTimesheetCommand(outsider, id));
-  expect(
-    await handlers.reopen.execute(new ReopenTimesheetCommand(outsider, id)),
-  ).toMatchObject({
-    status: 'draft',
-    version: 5,
+  expect(submitted).not.toHaveProperty('reviewedBy');
+  expect(submitted.version).toBe(3);
+  expect(published[1]).toEqual({
+    timesheetId: first.id,
+    userId: owner.userId,
+    weekStart: '2026-11-30',
+    userLabel: owner.userId,
   });
 });
-it('prevents self approval, rejection and reopening', async () => {
-  const sheet = await handlers.submit.execute(
+it('rejects submitting an already approved timesheet', async () => {
+  const first = await handlers.submit.execute(
     new SubmitTimesheetCommand(owner, '2026-11-30'),
   );
+  const stored = repo.sheetRows.get(first.id!)!;
+  repo.sheetRows.set(first.id!, {
+    ...stored,
+    status: 'approved',
+    version: 2,
+  });
   await expect(
-    handlers.approve.execute(
-      new ApproveTimesheetCommand(owner, sheet.id!, 'note'),
-    ),
-  ).rejects.toThrow(
-    expect.objectContaining({ code: 'SELF_APPROVAL_FORBIDDEN' }),
-  );
-  await expect(
-    handlers.reject.execute(
-      new RejectTimesheetCommand(owner, sheet.id!, 'note'),
-    ),
-  ).rejects.toThrow(
-    expect.objectContaining({ code: 'SELF_APPROVAL_FORBIDDEN' }),
-  );
-  await expect(
-    handlers.reopen.execute(new ReopenTimesheetCommand(owner, sheet.id!)),
-  ).rejects.toThrow(
-    expect.objectContaining({ code: 'SELF_APPROVAL_FORBIDDEN' }),
-  );
+    handlers.submit.execute(new SubmitTimesheetCommand(owner, '2026-11-30')),
+  ).rejects.toThrow(expect.objectContaining({ code: 'INVALID_TRANSITION' }));
 });
 it('rejects repeated submit', async () => {
   await handlers.submit.execute(
@@ -156,10 +177,14 @@ it.each(['submitted', 'approved'] as const)(
     const sheet = await handlers.submit.execute(
       new SubmitTimesheetCommand(owner, '2026-11-30'),
     );
-    if (status === 'approved')
-      await handlers.approve.execute(
-        new ApproveTimesheetCommand(outsider, sheet.id!),
-      );
+    if (status === 'approved') {
+      const stored = repo.sheetRows.get(sheet.id!)!;
+      repo.sheetRows.set(sheet.id!, {
+        ...stored,
+        status: 'approved',
+        version: 2,
+      });
+    }
     await expect(
       handlers.create.execute(new CreateTimeEntryCommand(owner, input)),
     ).rejects.toThrow(expect.objectContaining({ code: 'TIMESHEET_LOCKED' }));

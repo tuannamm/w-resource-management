@@ -56,7 +56,7 @@ describe('calendar and timesheet domain', () => {
       const allowed = {
         draft: ['submitted'],
         submitted: ['approved', 'rejected'],
-        approved: ['draft'],
+        approved: [],
         rejected: ['submitted'],
       };
       for (const to of [
@@ -130,10 +130,6 @@ it.each([
   ['INVALID_WEEK', 'Week start must be a Monday'],
   ['FUTURE_WORK_DATE', 'Work date cannot be after today'],
   ['FORBIDDEN', 'You are not allowed to perform this action'],
-  [
-    'SELF_APPROVAL_FORBIDDEN',
-    'You cannot approve, reject or reopen your own timesheet',
-  ],
 ])('explains %s in plain English', (code, message) => {
   expect(() => fail(code as Parameters<typeof fail>[0])).toThrow(
     expect.objectContaining({ code, message }),

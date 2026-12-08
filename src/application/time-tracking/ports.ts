@@ -64,3 +64,7 @@ export abstract class TimeTrackingRepository {
 export abstract class IdGenerator {
   abstract next(): string;
 }
+
+export abstract class UserLabelReaderPort {
+  abstract readLabel(userId: string): Promise<string | null>;
+}

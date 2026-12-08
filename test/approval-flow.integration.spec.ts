@@ -1,0 +1,749 @@
+import 'reflect-metadata';
+import { randomUUID } from 'node:crypto';
+import {
+  createServer as createHttpServer,
+  type Server as HttpServer,
+} from 'node:http';
+import { createServer as createNetServer } from 'node:net';
+import type { INestApplication } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { CommandBus } from '@nestjs/cqrs';
+import * as amqp from 'amqplib';
+import type { Collection, Connection } from 'mongoose';
+import { RequestContext } from '@lib-infrastructure/core';
+import { getDatabaseConnectionToken } from '@lib-infrastructure/database';
+import {
+  INBOX_COLLECTION,
+  OUTBOX_COLLECTION,
+  type EventEnvelope,
+} from '@lib-infrastructure/events';
+import {
+  EVENT_HEADER,
+  EVENT_VERSION_HEADER,
+  startRabbitMQ,
+} from '@lib-infrastructure/rabbitmq';
+import { AppModule } from '../src/app.module';
+import {
+  CreateProjectCommand,
+  SetProjectManagerCommand,
+} from '../src/application/commands/project.commands';
+import {
+  ChangeTaskStatusCommand,
+  CreateTaskCommand,
+} from '../src/application/commands/task.commands';
+import { SubmitTimesheetCommand } from '../src/application/time-tracking/time-tracking.commands';
+import { PROJECT_REPOSITORY, TASK_REPOSITORY } from '../src/bootstrap/tokens';
+import type {
+  ProjectRepository,
+  TaskRepository,
+} from '../src/application/ports/resource.ports';
+import { TimeTrackingRepository } from '../src/application/time-tracking/ports';
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function freePort(): Promise<number> {
+  const server = createNetServer();
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address() as { port: number };
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return port;
+}
+
+async function until<T>(
+  fn: () =>
+    | Promise<T | false | null | undefined>
+    | T
+    | false
+    | null
+    | undefined,
+  timeoutMs = 15_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const result = await fn();
+    if (result) return result;
+    await delay(40);
+  }
+  throw new Error('Timed out waiting for condition');
+}
+
+describe('w-resource-management approval flow integration (real Mongo rs0 + RabbitMQ)', () => {
+  const savedEnv = { ...process.env };
+  const suffix = randomUUID().slice(0, 8);
+  const exchange = `pm.events.rm1.${suffix}`;
+  const queue = `w-resource-management.rm1.${suffix}`;
+  const dlx = `${queue}.dlx`;
+  const dlq = `${queue}.dlq`;
+  const observerQueue = `rm1-observer.${suffix}`;
+
+  let registryServer: HttpServer | undefined;
+  let app: INestApplication | undefined;
+  let amqpConn: amqp.ChannelModel | undefined;
+  let amqpChannel: amqp.Channel | undefined;
+  let connection: Connection;
+  let commandBus: CommandBus;
+  let projects: ProjectRepository;
+  let tasks: TaskRepository;
+  let timeTracking: TimeTrackingRepository;
+  let outbox: Collection;
+  let inbox: Collection;
+
+  async function publishDecisionEvent(
+    action: 'approved' | 'rejected',
+    envelope: EventEnvelope<Record<string, unknown>>,
+  ): Promise<void> {
+    const routingKey = `approval_request.${action}`;
+    const body = Buffer.from(
+      JSON.stringify({ pattern: routingKey, data: envelope }),
+      'utf8',
+    );
+    amqpChannel!.publish(exchange, routingKey, body, {
+      persistent: true,
+      contentType: 'application/json',
+      headers: {
+        [EVENT_HEADER]: 1,
+        [EVENT_VERSION_HEADER]: envelope.version,
+      },
+    });
+  }
+
+  async function nextObserved(
+    expectedRoutingKey: string,
+  ): Promise<EventEnvelope<Record<string, unknown>>> {
+    return until(async () => {
+      const msg = await amqpChannel!.get(observerQueue, { noAck: true });
+      if (!msg) return null;
+      const parsed = JSON.parse(msg.content.toString('utf8')) as {
+        pattern: string;
+        data: EventEnvelope<Record<string, unknown>>;
+      };
+      if (parsed.pattern !== expectedRoutingKey) return null;
+      return parsed.data;
+    });
+  }
+
+  async function drainObserver(): Promise<void> {
+    while (await amqpChannel!.get(observerQueue, { noAck: true })) {
+      // drain
+    }
+  }
+
+  async function queueCount(name: string): Promise<number> {
+    const info = await amqpChannel!.checkQueue(name);
+    return info.messageCount;
+  }
+
+  beforeAll(async () => {
+    const mongoUri = new URL(process.env.W1_MONGO_URI!);
+    mongoUri.pathname = `/rm1_approval_flow_${suffix}`;
+    const rabbitUri = process.env.RESOURCE_INTEGRATION_RABBITMQ_URI!;
+
+    const registryPort = await freePort();
+    registryServer = createHttpServer((req, res) => {
+      if (req.method === 'PUT' && req.url?.startsWith('/v1/instances/')) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ heartbeatIntervalMs: 30_000 }));
+        return;
+      }
+      if (req.method === 'DELETE' && req.url?.startsWith('/v1/instances/')) {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ instances: [] }));
+    });
+    await new Promise<void>((resolve) =>
+      registryServer!.listen(registryPort, '127.0.0.1', resolve),
+    );
+
+    const healthPort = await freePort();
+    const tcpPort = await freePort();
+
+    Object.assign(process.env, {
+      SERVICE_NAME: 'w-resource-management',
+      PORT: String(tcpPort),
+      HEALTH_PORT: String(healthPort),
+      HEALTH_HOST: '127.0.0.1',
+      RESOURCE_HOST: '127.0.0.1',
+      SERVICE_ADVERTISE_HOST: '127.0.0.1',
+      REGISTRY_URL: `http://127.0.0.1:${registryPort}`,
+      MONGODB_URI: mongoUri.toString(),
+      RABBITMQ_URI: rabbitUri,
+      RABBITMQ_QUEUE: queue,
+      RABBITMQ_EXCHANGE: exchange,
+      RABBITMQ_DLX: dlx,
+      RABBITMQ_DLQ: dlq,
+      RABBITMQ_RETRY_DELAYS_MS: 'none',
+      USERS_COLLECTION: 'users',
+      USERS_ID_FIELD: 'keycloakUserId',
+    });
+
+    amqpConn = await amqp.connect(rabbitUri);
+    amqpChannel = await amqpConn.createChannel();
+    await amqpChannel.assertExchange(exchange, 'topic', { durable: true });
+    await amqpChannel.assertQueue(observerQueue, { durable: false });
+    await amqpChannel.bindQueue(observerQueue, exchange, 'timesheet.*');
+    await amqpChannel.bindQueue(observerQueue, exchange, 'task.*');
+    await amqpChannel.bindQueue(observerQueue, exchange, 'project.*');
+
+    app = await NestFactory.create(
+      AppModule.forRoot({ relay: { intervalMs: 50 } }),
+      { logger: false, abortOnError: false },
+    );
+    await app.init();
+    await startRabbitMQ(app);
+    await app.startAllMicroservices();
+
+    connection = app.get(getDatabaseConnectionToken());
+    commandBus = app.get(CommandBus);
+    projects = app.get(PROJECT_REPOSITORY);
+    tasks = app.get(TASK_REPOSITORY);
+    timeTracking = app.get(TimeTrackingRepository);
+    outbox = connection.db!.collection(OUTBOX_COLLECTION);
+    inbox = connection.db!.collection(INBOX_COLLECTION);
+  }, 60_000);
+
+  afterAll(async () => {
+    try {
+      await connection?.dropDatabase().catch(() => undefined);
+      await app?.close();
+    } finally {
+      try {
+        if (amqpChannel) {
+          await amqpChannel.deleteQueue(observerQueue).catch(() => undefined);
+          await amqpChannel.deleteQueue(queue).catch(() => undefined);
+          await amqpChannel.deleteQueue(dlq).catch(() => undefined);
+          await amqpChannel.deleteExchange(dlx).catch(() => undefined);
+          await amqpChannel.deleteExchange(exchange).catch(() => undefined);
+          await amqpChannel.close().catch(() => undefined);
+        }
+        await amqpConn?.close().catch(() => undefined);
+      } finally {
+        if (registryServer) {
+          await new Promise<void>((resolve) =>
+            registryServer!.close(() => resolve()),
+          );
+        }
+        for (const key of Object.keys(process.env)) {
+          if (!(key in savedEnv)) delete process.env[key];
+        }
+        Object.assign(process.env, savedEnv);
+      }
+    }
+  });
+
+  beforeEach(async () => {
+    for (const name of [
+      'projects',
+      'tasks',
+      'task_counters',
+      'timesheets',
+      'time_entries',
+      'users',
+      OUTBOX_COLLECTION,
+      INBOX_COLLECTION,
+    ]) {
+      await connection.db!.collection(name).deleteMany({});
+    }
+    await drainObserver();
+  });
+
+  it('publishes timesheet.submitted with approval block, handles rejected -> resubmit -> approved, deduplicates, and ignores non-pending events', async () => {
+    const memberId = randomUUID();
+    const seniorId = randomUUID();
+    const requestId = randomUUID();
+    await connection.db!.collection('users').insertOne({
+      keycloakUserId: memberId,
+      displayName: 'Alice Tran',
+      username: 'alice',
+    });
+
+    const submitted = await RequestContext.run(
+      { requestId, actor: { type: 'user', id: memberId } },
+      () =>
+        commandBus.execute(
+          new SubmitTimesheetCommand(
+            { userId: memberId, permissions: new Set() },
+            '2026-11-30',
+          ),
+        ),
+    );
+    expect(submitted).toMatchObject({ status: 'submitted', version: 1 });
+
+    const outboxRow = await outbox.findOne({ routingKey: 'timesheet.submitted' });
+    expect(outboxRow).toBeTruthy();
+    expect(outboxRow!.envelope).toMatchObject({
+      type: 'timesheet',
+      action: 'submitted',
+      version: 1,
+      source: 'w-resource-management',
+      correlationId: requestId,
+      actor: { type: 'user', id: memberId },
+      approval: {
+        intent: 'request',
+        subject: {
+          type: 'timesheet',
+          id: submitted.id,
+          label: 'Timesheet Alice Tran tuần 2026-11-30',
+        },
+        approvers: [],
+      },
+      activity: {
+        target: {
+          type: 'timesheet',
+          id: submitted.id,
+          label: 'Timesheet Alice Tran tuần 2026-11-30',
+        },
+      },
+      data: {
+        timesheetId: submitted.id,
+        userId: memberId,
+        weekStart: '2026-11-30',
+        userLabel: 'Alice Tran',
+      },
+    });
+
+    const relayed = await nextObserved('timesheet.submitted');
+    expect(relayed.id).toBe(outboxRow!.envelope.id);
+
+    // Reject via RabbitMQ with extra publisher fields (C-D1 stripping).
+    const rejectEventId = randomUUID();
+    const rejectedAt = '2026-12-08T10:00:00.000Z';
+    await publishDecisionEvent('rejected', {
+      id: rejectEventId,
+      type: 'approval_request',
+      action: 'rejected',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: rejectedAt,
+      correlationId: requestId,
+      actor: { type: 'user', id: seniorId },
+      data: {
+        requestId: randomUUID(),
+        subject: {
+          type: 'timesheet',
+          id: submitted.id,
+          label: 'Timesheet Alice Tran tuần 2026-11-30',
+        },
+        requestedBy: { type: 'user', id: memberId },
+        decidedBy: seniorId,
+        note: 'Missing Friday hours',
+      },
+    });
+
+    const rejectedSheet = await until(async () => {
+      const row = await timeTracking.sheet(submitted.id);
+      return row?.status === 'rejected' ? row : null;
+    });
+    expect(rejectedSheet).toMatchObject({
+      status: 'rejected',
+      reviewedBy: seniorId,
+      reviewedAt: new Date(rejectedAt),
+      reviewNote: 'Missing Friday hours',
+      version: 2,
+    });
+    expect(
+      await inbox.findOne({ _id: `w-resource-management:${rejectEventId}` as any }),
+    ).toBeTruthy();
+
+    // Resubmit after rejection -> clears review fields, starts new round.
+    const resubmitted = await RequestContext.run(
+      { requestId: randomUUID(), actor: { type: 'user', id: memberId } },
+      () =>
+        commandBus.execute(
+          new SubmitTimesheetCommand(
+            { userId: memberId, permissions: new Set() },
+            '2026-11-30',
+          ),
+        ),
+    );
+    expect(resubmitted).toMatchObject({ status: 'submitted', version: 3 });
+    expect(resubmitted).not.toHaveProperty('reviewNote');
+
+    // Approve via RabbitMQ.
+    const approveEventId = randomUUID();
+    const approvedAt = '2026-12-08T11:00:00.000Z';
+    const approveEnvelope: EventEnvelope<Record<string, unknown>> = {
+      id: approveEventId,
+      type: 'approval_request',
+      action: 'approved',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: approvedAt,
+      correlationId: randomUUID(),
+      actor: { type: 'user', id: seniorId },
+      data: {
+        requestId: randomUUID(),
+        subject: { type: 'timesheet', id: submitted.id, label: 'ignored' },
+        requestedBy: { type: 'user', id: memberId },
+        decidedBy: seniorId,
+        note: 'Approved',
+        auto: false,
+      },
+    };
+    await publishDecisionEvent('approved', approveEnvelope);
+
+    const approvedSheet = await until(async () => {
+      const row = await timeTracking.sheet(submitted.id);
+      return row?.status === 'approved' ? row : null;
+    });
+    expect(approvedSheet).toMatchObject({
+      status: 'approved',
+      reviewedBy: seniorId,
+      reviewedAt: new Date(approvedAt),
+      reviewNote: 'Approved',
+      version: 4,
+    });
+
+    // Duplicate delivery of the exact same event -> processed once, acked, no DLQ.
+    await publishDecisionEvent('approved', approveEnvelope);
+    await delay(300);
+    expect((await timeTracking.sheet(submitted.id))?.version).toBe(4);
+    expect(await queueCount(queue)).toBe(0);
+    expect(await queueCount(dlq)).toBe(0);
+
+    // Late decision event (new eventId) arriving when timesheet is already approved -> ignored & acked.
+    const lateRejectId = randomUUID();
+    await publishDecisionEvent('rejected', {
+      id: lateRejectId,
+      type: 'approval_request',
+      action: 'rejected',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: '2026-12-08T12:00:00.000Z',
+      correlationId: randomUUID(),
+      actor: { type: 'user', id: seniorId },
+      data: {
+        requestId: randomUUID(),
+        subject: { type: 'timesheet', id: submitted.id },
+        decidedBy: seniorId,
+        note: 'Late stale reject',
+      },
+    });
+    await until(() =>
+      inbox.findOne({ _id: `w-resource-management:${lateRejectId}` as any }),
+    );
+    expect(await timeTracking.sheet(submitted.id)).toMatchObject({
+      status: 'approved',
+      reviewNote: 'Approved',
+      version: 4,
+    });
+    expect(await queueCount(dlq)).toBe(0);
+  });
+
+  it('publishes task.review_requested and project.manager_changed, handles task reject/approve -> task.completed, deduplicates, and ignores unknown/missing/non-pending events', async () => {
+    const adminId = randomUUID();
+    const pm1Id = randomUUID();
+    const pm2Id = randomUUID();
+    const memberId = randomUUID();
+    const admin = {
+      userId: adminId,
+      permissions: new Set(['projects:manage-all']),
+    };
+    const member = { userId: memberId, permissions: new Set<string>() };
+    const pm2 = { userId: pm2Id, permissions: new Set<string>() };
+
+    const project = await commandBus.execute(
+      new CreateProjectCommand(admin, {
+        key: 'RM1',
+        name: 'Resource Migration',
+        managerId: pm1Id,
+      }),
+    );
+    await projects.save(
+      {
+        ...(await projects.find(project.id))!,
+        members: [
+          {
+            userId: memberId,
+            addedBy: pm1Id,
+            addedAt: new Date().toISOString(),
+          },
+        ],
+        version: 2,
+      },
+      1,
+    );
+    const task = await commandBus.execute(
+      new CreateTaskCommand(member, project.id, {
+        title: 'Migrate approvals',
+        assigneeId: memberId,
+      }),
+    );
+    await commandBus.execute(
+      new ChangeTaskStatusCommand(member, task.id, 'in_progress'),
+    );
+
+    // 1. in_progress -> in_review publishes task.review_requested
+    const reviewReqId = randomUUID();
+    await RequestContext.run(
+      { requestId: reviewReqId, actor: { type: 'user', id: memberId } },
+      () =>
+        commandBus.execute(
+          new ChangeTaskStatusCommand(member, task.id, 'in_review'),
+        ),
+    );
+    const reviewEvent = await nextObserved('task.review_requested');
+    expect(reviewEvent).toMatchObject({
+      type: 'task',
+      action: 'review_requested',
+      version: 1,
+      correlationId: reviewReqId,
+      actor: { type: 'user', id: memberId },
+      approval: {
+        intent: 'request',
+        subject: { type: 'task', id: task.id, label: 'Migrate approvals' },
+        scope: { projectId: project.id, label: 'Resource Migration' },
+        approvers: [pm1Id],
+      },
+      activity: {
+        target: { type: 'task', id: task.id, label: 'Migrate approvals' },
+        scope: { projectId: project.id, label: 'Resource Migration' },
+      },
+      data: {
+        taskId: task.id,
+        projectId: project.id,
+        taskTitle: 'Migrate approvals',
+        projectName: 'Resource Migration',
+        managerId: pm1Id,
+      },
+    });
+
+    // Manual transitions out of in_review fail with APPROVAL_PENDING.
+    await expect(
+      commandBus.execute(new ChangeTaskStatusCommand(pm2, task.id, 'done')),
+    ).rejects.toMatchObject({ code: 'TASK_NOT_FOUND' });
+    await expect(
+      commandBus.execute(new ChangeTaskStatusCommand(member, task.id, 'done')),
+    ).rejects.toMatchObject({ code: 'APPROVAL_PENDING' });
+    await expect(
+      commandBus.execute(
+        new ChangeTaskStatusCommand(member, task.id, 'in_progress'),
+      ),
+    ).rejects.toMatchObject({ code: 'APPROVAL_PENDING' });
+
+    // 2. setManager publishes project.manager_changed (reassign approval block)
+    const reassignReqId = randomUUID();
+    await RequestContext.run(
+      { requestId: reassignReqId, actor: { type: 'user', id: adminId } },
+      () =>
+        commandBus.execute(
+          new SetProjectManagerCommand(admin, project.id, pm2Id),
+        ),
+    );
+    const managerEvent = await nextObserved('project.manager_changed');
+    expect(managerEvent).toMatchObject({
+      type: 'project',
+      action: 'manager_changed',
+      version: 1,
+      correlationId: reassignReqId,
+      actor: { type: 'user', id: adminId },
+      approval: {
+        intent: 'reassign',
+        scope: { projectId: project.id, label: 'Resource Migration' },
+        approvers: [pm2Id],
+      },
+      activity: {
+        target: { type: 'project', id: project.id, label: 'Resource Migration' },
+        scope: { projectId: project.id, label: 'Resource Migration' },
+      },
+      data: {
+        projectId: project.id,
+        projectName: 'Resource Migration',
+        previousManagerId: pm1Id,
+        managerId: pm2Id,
+      },
+    });
+
+    // 3. Reject task via RabbitMQ -> in_progress + reviewNote/reviewedBy/reviewedAt, NO task.completed.
+    const taskRejectId = randomUUID();
+    const taskRejectedAt = '2026-12-08T10:15:00.000Z';
+    await publishDecisionEvent('rejected', {
+      id: taskRejectId,
+      type: 'approval_request',
+      action: 'rejected',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: taskRejectedAt,
+      correlationId: reviewReqId,
+      actor: { type: 'user', id: pm2Id },
+      data: {
+        requestId: randomUUID(),
+        subject: { type: 'task', id: task.id, label: 'Migrate approvals' },
+        scope: { projectId: project.id, label: 'Resource Migration' },
+        requestedBy: { type: 'user', id: memberId },
+        decidedBy: pm2Id,
+        note: 'Add edge case tests',
+      },
+    });
+    const rejectedTask = await until(async () => {
+      const row = await tasks.find(task.id);
+      return row?.status === 'in_progress' ? row : null;
+    });
+    expect(rejectedTask).toMatchObject({
+      status: 'in_progress',
+      reviewedBy: pm2Id,
+      reviewedAt: taskRejectedAt,
+      reviewNote: 'Add edge case tests',
+    });
+    expect(
+      await outbox.countDocuments({ routingKey: 'task.completed' }),
+    ).toBe(0);
+
+    // 4. Resubmit task -> clears old reviewNote/reviewedBy/reviewedAt.
+    await RequestContext.run(
+      { requestId: randomUUID(), actor: { type: 'user', id: memberId } },
+      () =>
+        commandBus.execute(
+          new ChangeTaskStatusCommand(member, task.id, 'in_review'),
+        ),
+    );
+    const resubmittedTask = await tasks.find(task.id);
+    expect(resubmittedTask?.status).toBe('in_review');
+    expect(resubmittedTask).not.toHaveProperty('reviewNote');
+    expect(resubmittedTask).not.toHaveProperty('reviewedBy');
+    expect(resubmittedTask).not.toHaveProperty('reviewedAt');
+    await nextObserved('task.review_requested');
+
+    // 5. Approve task via RabbitMQ -> done + emits task.completed (completedBy = decidedBy, causationId = approveEvent.id).
+    const taskApproveId = randomUUID();
+    const taskApproveCorrId = randomUUID();
+    const taskApprovedAt = '2026-12-08T10:30:00.000Z';
+    const taskApproveEnvelope: EventEnvelope<Record<string, unknown>> = {
+      id: taskApproveId,
+      type: 'approval_request',
+      action: 'approved',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: taskApprovedAt,
+      correlationId: taskApproveCorrId,
+      actor: { type: 'user', id: pm2Id },
+      data: {
+        requestId: randomUUID(),
+        subject: { type: 'task', id: task.id, label: 'Migrate approvals' },
+        scope: { projectId: project.id, label: 'Resource Migration' },
+        requestedBy: { type: 'user', id: memberId },
+        decidedBy: pm2Id,
+        note: 'Ship it',
+        auto: false,
+      },
+    };
+    await publishDecisionEvent('approved', taskApproveEnvelope);
+
+    const completedTask = await until(async () => {
+      const row = await tasks.find(task.id);
+      return row?.status === 'done' ? row : null;
+    });
+    expect(completedTask).toMatchObject({
+      status: 'done',
+      reviewedBy: pm2Id,
+      reviewedAt: taskApprovedAt,
+      reviewNote: 'Ship it',
+    });
+
+    const completedEvent = await nextObserved('task.completed');
+    expect(completedEvent).toMatchObject({
+      type: 'task',
+      action: 'completed',
+      version: 1,
+      source: 'w-resource-management',
+      correlationId: taskApproveCorrId,
+      causationId: taskApproveId,
+      actor: { type: 'user', id: pm2Id },
+      activity: {
+        target: { type: 'task', id: task.id, label: 'Migrate approvals' },
+        scope: { projectId: project.id, label: 'Resource Migration' },
+      },
+      data: {
+        taskId: task.id,
+        projectId: project.id,
+        taskTitle: 'Migrate approvals',
+        projectName: 'Resource Migration',
+        completedBy: pm2Id,
+        completedAt: completedTask.updatedAt,
+      },
+    });
+
+    // Reopening a done task is forbidden (INVALID_TRANSITION) even for PM.
+    await expect(
+      commandBus.execute(
+        new ChangeTaskStatusCommand(pm2, task.id, 'in_progress'),
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+
+    // Duplicate delivery of taskApproveEnvelope -> 1 task.completed, unchanged version, acked.
+    const doneVersion = completedTask.version;
+    await publishDecisionEvent('approved', taskApproveEnvelope);
+    await delay(300);
+    expect((await tasks.find(task.id))?.version).toBe(doneVersion);
+    expect(await outbox.countDocuments({ routingKey: 'task.completed' })).toBe(
+      1,
+    );
+
+    // Unknown subject.type, missing record, and non-pending task -> all ignored & acked (0 in DLQ).
+    const ignoredIds = [randomUUID(), randomUUID(), randomUUID()];
+    await publishDecisionEvent('approved', {
+      id: ignoredIds[0],
+      type: 'approval_request',
+      action: 'approved',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: '2026-12-08T10:35:00.000Z',
+      correlationId: randomUUID(),
+      actor: { type: 'user', id: pm2Id },
+      data: {
+        requestId: randomUUID(),
+        subject: { type: 'expense', id: randomUUID() },
+        decidedBy: pm2Id,
+      },
+    });
+    await publishDecisionEvent('rejected', {
+      id: ignoredIds[1],
+      type: 'approval_request',
+      action: 'rejected',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: '2026-12-08T10:36:00.000Z',
+      correlationId: randomUUID(),
+      actor: { type: 'user', id: pm2Id },
+      data: {
+        requestId: randomUUID(),
+        subject: { type: 'task', id: randomUUID() },
+        decidedBy: pm2Id,
+        note: 'missing task',
+      },
+    });
+    await publishDecisionEvent('rejected', {
+      id: ignoredIds[2],
+      type: 'approval_request',
+      action: 'rejected',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: '2026-12-08T10:37:00.000Z',
+      correlationId: randomUUID(),
+      actor: { type: 'user', id: pm2Id },
+      data: {
+        requestId: randomUUID(),
+        subject: { type: 'task', id: task.id },
+        decidedBy: pm2Id,
+        note: 'already done',
+      },
+    });
+
+    for (const id of ignoredIds) {
+      await until(() =>
+        inbox.findOne({ _id: `w-resource-management:${id}` as any }),
+      );
+    }
+    expect(await tasks.find(task.id)).toMatchObject({
+      status: 'done',
+      version: doneVersion,
+    });
+    expect(await outbox.countDocuments({ routingKey: 'task.completed' })).toBe(
+      1,
+    );
+    expect(await queueCount(queue)).toBe(0);
+    expect(await queueCount(dlq)).toBe(0);
+  });
+});

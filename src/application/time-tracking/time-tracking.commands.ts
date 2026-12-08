@@ -26,23 +26,3 @@ export class SubmitTimesheetCommand {
     readonly weekStart: string,
   ) {}
 }
-export class ApproveTimesheetCommand {
-  constructor(
-    readonly actor: Actor,
-    readonly id: string,
-    readonly note?: string,
-  ) {}
-}
-export class RejectTimesheetCommand {
-  constructor(
-    readonly actor: Actor,
-    readonly id: string,
-    readonly note: string,
-  ) {}
-}
-export class ReopenTimesheetCommand {
-  constructor(
-    readonly actor: Actor,
-    readonly id: string,
-  ) {}
-}

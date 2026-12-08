@@ -43,7 +43,7 @@ it('rolls back the task save with the real UnitOfWork when publication fails', a
       projectId,
       number: 1,
       title: 'Rollback',
-      status: 'in_review',
+      status: 'in_progress',
       priority: 'medium',
       assigneeId: actor.userId,
       reporterId: actor.userId,
@@ -57,7 +57,7 @@ it('rolls back the task save with the real UnitOfWork when publication fails', a
     const publish = jest.fn(async () => {
       expect(uow.inTransaction()).toBe(true);
       expect(await tasks.find(taskId)).toMatchObject({
-        status: 'done',
+        status: 'in_review',
         version: 2,
       });
       throw new Error('publication failed after save');
@@ -70,11 +70,11 @@ it('rolls back the task save with the real UnitOfWork when publication fails', a
       { publish },
     );
     await expect(
-      handler.execute(new ChangeTaskStatusCommand(actor, taskId, 'done')),
+      handler.execute(new ChangeTaskStatusCommand(actor, taskId, 'in_review')),
     ).rejects.toThrow('publication failed after save');
     expect(publish).toHaveBeenCalledTimes(1);
     expect(await tasks.find(taskId)).toMatchObject({
-      status: 'in_review',
+      status: 'in_progress',
       version: 1,
       updatedAt: now,
     });

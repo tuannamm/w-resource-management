@@ -18,7 +18,6 @@ import { TimeTrackingController } from '../time-tracking/time-tracking.controlle
 import * as inputs from './inputs';
 import {
   AddMemberInput,
-  ApproveTimesheetInput,
   ArchiveProjectInput,
   AssignTaskInput,
   ChangeTaskStatusInput,
@@ -39,9 +38,7 @@ import {
   ListProjectsInput,
   ListTasksInput,
   ListTimesheetsInput,
-  RejectTimesheetInput,
   RemoveMemberInput,
-  ReopenTimesheetInput,
   RestoreProjectInput,
   SetProjectManagerInput,
   SubmitTimesheetInput,
@@ -89,14 +86,11 @@ const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
   'resource.timesheets.submit': SubmitTimesheetInput,
   'resource.timesheets.list': ListTimesheetsInput,
   'resource.timesheets.get': GetTimesheetInput,
-  'resource.timesheets.approve': ApproveTimesheetInput,
-  'resource.timesheets.reject': RejectTimesheetInput,
-  'resource.timesheets.reopen': ReopenTimesheetInput,
 };
 
 const EXPECTED_NO_INPUT_PATTERNS = ['resource.ping'] as const;
 
-it('covers all 33 message handlers against explicit per-pattern @Payload and no-input inventory', () => {
+it('covers all 30 message handlers against explicit per-pattern @Payload and no-input inventory', () => {
   expect(findGatewayRpcIssues(controllers)).toEqual([]);
 
   const discovered = new Map<

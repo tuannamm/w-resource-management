@@ -53,8 +53,6 @@ const ERROR_MESSAGES = {
   INVALID_WEEK: 'Week start must be a Monday',
   FUTURE_WORK_DATE: 'Work date cannot be after today',
   FORBIDDEN: 'You are not allowed to perform this action',
-  SELF_APPROVAL_FORBIDDEN:
-    'You cannot approve, reject or reopen your own timesheet',
 } as const;
 export function fail(code: keyof typeof ERROR_MESSAGES): never {
   throw new DomainError(
@@ -98,7 +96,7 @@ export function transition(from: TimesheetStatus, to: TimesheetStatus): void {
     draft: ['submitted'],
     submitted: ['approved', 'rejected'],
     rejected: ['submitted'],
-    approved: ['draft'],
+    approved: [],
   };
   if (!allowed[from].includes(to)) fail('INVALID_TRANSITION');
 }

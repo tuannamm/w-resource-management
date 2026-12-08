@@ -3,15 +3,17 @@ import type {
   IdGenerator,
   ProjectFactsPort,
   TimeTrackingRepository,
+  UserLabelReaderPort,
 } from './ports';
+import type {
+  TimesheetSubmittedPublisher,
+  TransactionRunner,
+} from '../ports/task-completion.ports';
 import {
   CreateTimeEntryHandler,
   UpdateTimeEntryHandler,
   DeleteTimeEntryHandler,
   SubmitTimesheetHandler,
-  ApproveTimesheetHandler,
-  RejectTimesheetHandler,
-  ReopenTimesheetHandler,
 } from './time-tracking-command.handlers';
 import {
   ListMyTimeEntriesHandler,
@@ -26,15 +28,31 @@ export function makeHandlers(
   facts: ProjectFactsPort,
   clock: Clock,
   ids: IdGenerator,
+  options?: {
+    uow?: TransactionRunner;
+    userLabels?: UserLabelReaderPort;
+    events?: TimesheetSubmittedPublisher;
+  },
 ) {
+  const uow: TransactionRunner = options?.uow ?? { run: (fn) => fn() };
+  const userLabels: UserLabelReaderPort = options?.userLabels ?? {
+    readLabel: async () => null,
+  };
+  const events: TimesheetSubmittedPublisher = options?.events ?? {
+    publish: () => undefined,
+  };
   return {
     create: new CreateTimeEntryHandler(repository, facts, clock, ids),
     update: new UpdateTimeEntryHandler(repository, facts, clock),
     delete: new DeleteTimeEntryHandler(repository),
-    submit: new SubmitTimesheetHandler(repository, clock, ids),
-    approve: new ApproveTimesheetHandler(repository, clock),
-    reject: new RejectTimesheetHandler(repository, clock),
-    reopen: new ReopenTimesheetHandler(repository, clock),
+    submit: new SubmitTimesheetHandler(
+      repository,
+      clock,
+      ids,
+      uow,
+      userLabels,
+      events,
+    ),
     listMine: new ListMyTimeEntriesHandler(repository),
     listByProject: new ListProjectTimeEntriesHandler(repository, facts),
     getMine: new GetMyTimesheetHandler(repository),

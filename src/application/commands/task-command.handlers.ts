@@ -25,7 +25,7 @@ import {
 } from '../resource-support';
 import { taskView } from '../resource-view';
 import type {
-  TaskCompletionPublisher,
+  TaskReviewRequestedPublisher,
   TransactionRunner,
 } from '../ports/task-completion.ports';
 
@@ -36,6 +36,15 @@ import {
   DeleteTaskCommand,
   UpdateTaskCommand,
 } from './task.commands';
+
+function createProjectManagerLockConflictError(): Error {
+  const error = new Error(
+    'Project manager changed concurrently while requesting task review',
+  ) as Error & { errorLabels: string[] };
+  error.name = 'ProjectManagerLockConflictError';
+  error.errorLabels = ['TransientTransactionError'];
+  return error;
+}
 export class CreateTaskHandler {
   constructor(
     private readonly projects: ProjectRepository,
@@ -135,7 +144,7 @@ export class ChangeTaskStatusHandler {
     private readonly tasks: TaskRepository,
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
-    private readonly events: TaskCompletionPublisher,
+    private readonly events: TaskReviewRequestedPublisher,
   ) {}
   async execute({ actor, id, status, version }: ChangeTaskStatusCommand) {
     return this.uow.run(async () => {
@@ -148,20 +157,29 @@ export class ChangeTaskStatusHandler {
       requireActive(project);
       requireTaskEditor(actor, project, task);
       checkVersion(task.version, version);
-      if (
-        !changeTaskStatus(task.status, status, canManageProject(actor, project))
-      )
+      if (!changeTaskStatus(task.status, status))
         return taskView(task, project);
+      if (status === 'in_review') {
+        const locked = await this.projects.lockManager(
+          project.id,
+          project.managerId,
+        );
+        if (!locked) {
+          throw createProjectManagerLockConflictError();
+        }
+        delete task.reviewedBy;
+        delete task.reviewedAt;
+        delete task.reviewNote;
+      }
       task.status = status;
       await saveTask(this.tasks, this.clock, task, version);
-      if (status === 'done') {
+      if (status === 'in_review') {
         await this.events.publish({
-          taskTitle: task.title,
-          projectName: project.name,
           taskId: task.id,
           projectId: task.projectId,
-          completedBy: actor.userId,
-          completedAt: task.updatedAt,
+          taskTitle: task.title,
+          projectName: project.name,
+          managerId: project.managerId,
         });
       }
       return taskView(task, project);

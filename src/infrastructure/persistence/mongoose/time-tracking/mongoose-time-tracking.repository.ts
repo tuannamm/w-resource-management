@@ -1,4 +1,4 @@
-import { paginate } from '@lib-infrastructure/database';
+import { paginate, type UnitOfWork } from '@lib-infrastructure/database';
 import { Schema, type Connection, type Model } from 'mongoose';
 import {
   fail,
@@ -92,7 +92,10 @@ function duplicate(error: unknown): boolean {
 export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   private readonly entryModel: Model<EntryRow>;
   private readonly sheetModel: Model<SheetRow>;
-  constructor(connection: Connection) {
+  constructor(
+    connection: Connection,
+    private readonly uow?: Pick<UnitOfWork, 'currentSession'>,
+  ) {
     super();
     this.entryModel =
       (connection.models.TimeTrackingEntry as Model<EntryRow>) ??
@@ -136,6 +139,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
         workDate: { $gte: filter.from, $lte: filter.to },
       })
       .sort({ workDate: 1, _id: 1 })
+      .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
     return rows.map(entryOf);
@@ -211,12 +215,17 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   async sheetForWeek(userId: string, weekStart: string) {
     const row = await this.sheetModel
       .findOne({ userId, weekStart })
+      .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
     return row ? sheetOf(row) : null;
   }
   async sheet(id: string) {
-    const row = await this.sheetModel.findById(id).lean().exec();
+    const row = await this.sheetModel
+      .findById(id)
+      .session(this.uow?.currentSession() ?? null)
+      .lean()
+      .exec();
     return row ? sheetOf(row) : null;
   }
   async sheets(filter: SheetFilter): Promise<Page<Timesheet>> {
@@ -240,16 +249,24 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   }
   async saveSheet(sheet: Timesheet, expectedVersion: number) {
     const { id, ...rest } = sheet;
+    const session = this.uow?.currentSession();
     if (expectedVersion === 0) {
       try {
-        await this.sheetModel.create({ _id: id, ...rest });
+        await this.sheetModel.create(
+          [{ _id: id, ...rest }],
+          session ? { session } : undefined,
+        );
       } catch (error) {
         if (duplicate(error)) fail('CONCURRENT_UPDATE');
         throw error;
       }
     } else {
       const result = await this.sheetModel
-        .replaceOne({ _id: id, version: expectedVersion }, { _id: id, ...rest })
+        .replaceOne(
+          { _id: id, version: expectedVersion },
+          { _id: id, ...rest },
+          session ? { session } : undefined,
+        )
         .exec();
       if (!result.matchedCount) fail('CONCURRENT_UPDATE');
     }

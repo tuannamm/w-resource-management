@@ -9,7 +9,6 @@ import {
   Max,
   MaxLength,
   Min,
-  MinLength,
 } from 'class-validator';
 import {
   CursorPageQuery,
@@ -60,10 +59,4 @@ export class ListTimesheetsDto extends CursorPageQuery(timesheetListSpec) {
   @IsDateString({ strict: true })
   weekStart?: string;
   @optional() @IsUUID('4') userId?: string;
-}
-export class ReviewDto {
-  @optional() @IsString() @MaxLength(500) note?: string;
-}
-export class RejectDto {
-  @IsString() @MinLength(1) @MaxLength(500) @Matches(/\S/) note: string;
 }

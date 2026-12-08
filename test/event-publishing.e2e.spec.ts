@@ -17,17 +17,17 @@ async function eventually<T>(
   throw new Error('Timed out waiting for event delivery');
 }
 
-it('completes a task through the gateway and relays exactly one correlated task.completed envelope', async () => {
+it('requests review through the gateway, auto-approves as PM, and relays exactly one correlated task.completed envelope', async () => {
   const stack = await startResourceStack();
   let connection: Connection | undefined;
   let broker: any;
   try {
     connection = await createConnection(stack.mongoUri).asPromise();
-    broker = await amqp.connect(process.env.RESOURCE_E2E_RABBITMQ_URI);
+    broker = await amqp.connect(stack.rabbitUri);
     const channel = await broker.createChannel();
-    await channel.assertExchange('pm.events', 'topic', { durable: true });
+    await channel.assertExchange(stack.exchange, 'topic', { durable: true });
     const { queue } = await channel.assertQueue('', { exclusive: true });
-    await channel.bindQueue(queue, 'pm.events', '#');
+    await channel.bindQueue(queue, stack.exchange, 'task.*');
     const { request, users } = stack;
     const project = await request(
       'POST',
@@ -47,31 +47,64 @@ it('completes a task through the gateway and relays exactly one correlated task.
       { title: 'Complete through gateway' },
       201,
     );
-    for (const status of ['in_progress', 'in_review'])
-      await request('POST', `/tasks/${task.id}/status`, 'senior', { status });
+    await request('POST', `/tasks/${task.id}/status`, 'senior', {
+      status: 'in_progress',
+    });
     expect(
       await connection
         .collection('event_outbox')
         .countDocuments({ source: 'w-resource-management' }),
     ).toBe(0);
     const requestId = randomUUID();
-    const completed = await request(
+    const submitted = await request(
       'POST',
       `/tasks/${task.id}/status`,
       'senior',
-      { status: 'done' },
+      { status: 'in_review' },
       200,
       undefined,
       { 'x-request-id': requestId },
     );
-    expect(completed.status).toBe('done');
-    const message = await eventually(
-      () => channel.get(queue, { noAck: true }),
-      Boolean,
+    expect(submitted.status).toBe('in_review');
+
+    const completed = await eventually(
+      () => request('GET', `/tasks/${task.id}`, 'senior'),
+      (current) => current.status === 'done',
     );
+    expect(completed.status).toBe('done');
+    expect(completed.reviewedBy).toBe(users.senior.id);
+
+    const observed: Array<{
+      routingKey: string;
+      version: number;
+      body: { pattern: string; data: any };
+    }> = [];
+    await eventually(
+      async () => {
+        const msg = await channel.get(queue, { noAck: true });
+        if (msg) {
+          observed.push({
+            routingKey: msg.fields.routingKey,
+            version: msg.properties.headers['x-event-version'],
+            body: JSON.parse(msg.content.toString()),
+          });
+        }
+        return observed;
+      },
+      (items) =>
+        items.some((item) => item.routingKey === 'task.review_requested') &&
+        items.some((item) => item.routingKey === 'task.completed'),
+    );
+
+    const completedMsg = observed.find(
+      (item) => item.routingKey === 'task.completed',
+    )!;
     const rows = await connection
       .collection('event_outbox')
-      .find({ source: 'w-resource-management' })
+      .find({
+        source: 'w-resource-management',
+        routingKey: 'task.completed',
+      })
       .toArray();
     expect(rows).toHaveLength(1);
     const row = rows[0];
@@ -91,6 +124,9 @@ it('completes a task through the gateway and relays exactly one correlated task.
         scope: { projectId: project.id, label: project.name },
       },
       correlationId: requestId,
+      causationId: expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      ),
       occurredAt: expect.stringMatching(
         /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
       ),
@@ -103,9 +139,9 @@ it('completes a task through the gateway and relays exactly one correlated task.
         completedAt: completed.updatedAt,
       },
     });
-    expect(message.fields.routingKey).toBe('task.completed');
-    expect(message.properties.headers['x-event-version']).toBe(1);
-    expect(JSON.parse(message.content.toString())).toEqual({
+    expect(completedMsg.routingKey).toBe('task.completed');
+    expect(completedMsg.version).toBe(1);
+    expect(completedMsg.body).toEqual({
       pattern: 'task.completed',
       data: row.envelope,
     });
@@ -117,9 +153,10 @@ it('completes a task through the gateway and relays exactly one correlated task.
       status: 'done',
     });
     expect(
-      await connection
-        .collection('event_outbox')
-        .countDocuments({ source: 'w-resource-management' }),
+      await connection.collection('event_outbox').countDocuments({
+        source: 'w-resource-management',
+        routingKey: 'task.completed',
+      }),
     ).toBe(1);
     expect(await channel.get(queue, { noAck: true })).toBe(false);
   } finally {

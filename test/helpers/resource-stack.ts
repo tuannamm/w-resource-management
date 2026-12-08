@@ -39,9 +39,16 @@ async function until(check, description, timeoutMs = 20000) {
   assert.fail(`Timed out waiting for ${description}`);
 }
 
-export async function startResourceStack({ onMismatch } = {}) {
+export async function startResourceStack({
+  onMismatch,
+  withActivityLog = false,
+} = {}) {
   const realm = `resource-test-${randomUUID()}`;
   const database = realm.replaceAll('-', '_');
+  const exchange = `${realm}.events`;
+  const resourceQueue = `${realm}-resource`;
+  const approvalQueue = `${realm}-approval`;
+  const activityQueue = `${realm}-activity`;
   const keycloak =
     process.env.RESOURCE_E2E_KEYCLOAK_URL ?? 'http://127.0.0.1:18062';
   const mongo =
@@ -117,7 +124,18 @@ export async function startResourceStack({ onMismatch } = {}) {
             await channel.deleteQueue(realm);
             await channel.deleteQueue(`${realm}.dlq`);
             await channel.deleteExchange(`${realm}.dlx`);
-            await channel.deleteExchange(`${realm}.events`);
+            await channel.deleteQueue(resourceQueue);
+            await channel.deleteQueue(`${resourceQueue}.dlq`);
+            await channel.deleteExchange(`${resourceQueue}.dlx`);
+            await channel.deleteQueue(approvalQueue);
+            await channel.deleteQueue(`${approvalQueue}.dlq`);
+            await channel.deleteExchange(`${approvalQueue}.dlx`);
+            if (withActivityLog) {
+              await channel.deleteQueue(activityQueue);
+              await channel.deleteQueue(`${activityQueue}.dlq`);
+              await channel.deleteExchange(`${activityQueue}.dlx`);
+            }
+            await channel.deleteExchange(exchange);
           } finally {
             await channel.close();
           }
@@ -262,20 +280,33 @@ export async function startResourceStack({ onMismatch } = {}) {
       KEYCLOAK_CLIENT_SECRET: 'dev-identity-secret',
       RABBITMQ_URI: rabbitUri,
       RABBITMQ_QUEUE: realm,
-      RABBITMQ_EXCHANGE: `${realm}.events`,
+      RABBITMQ_EXCHANGE: exchange,
       RABBITMQ_DLX: `${realm}.dlx`,
       RABBITMQ_DLQ: `${realm}.dlq`,
       RABBITMQ_RETRY_DELAYS_MS: 'none',
+      USERS_COLLECTION: 'users',
+      USERS_ID_FIELD: 'keycloakUserId',
       BOOTSTRAP_ADMIN_USER_ID: users.admin.id,
     };
-    for (const [name, hostKey] of [
+    const workers = [
       ['w-identity', 'IDENTITY_HOST'],
       ['w-authorization', 'AUTHORIZATION_HOST'],
       ['w-resource-management', 'RESOURCE_HOST'],
-    ]) {
+      ['w-manage-approval', 'APPROVAL_HOST'],
+      ...(withActivityLog ? [['w-activity-log', 'ACTIVITY_LOG_HOST']] : []),
+    ];
+    for (const [name, hostKey] of workers) {
       const port = await freePort();
       const healthPort = await freePort();
       const directory = sibling(name);
+      const serviceQueue =
+        name === 'w-resource-management'
+          ? resourceQueue
+          : name === 'w-manage-approval'
+            ? approvalQueue
+            : name === 'w-activity-log'
+              ? activityQueue
+              : undefined;
       const child = spawn(
         process.execPath,
         [path.join(directory, 'dist/main.js')],
@@ -288,6 +319,13 @@ export async function startResourceStack({ onMismatch } = {}) {
             [hostKey]: '127.0.0.1',
             SERVICE_NAME: name,
             SERVICE_INSTANCE_ID: `${realm}-${name}`,
+            ...(serviceQueue
+              ? {
+                  RABBITMQ_QUEUE: serviceQueue,
+                  RABBITMQ_DLX: `${serviceQueue}.dlx`,
+                  RABBITMQ_DLQ: `${serviceQueue}.dlq`,
+                }
+              : {}),
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         },
@@ -315,6 +353,28 @@ export async function startResourceStack({ onMismatch } = {}) {
       );
       if (name === 'w-identity') identityStarted = true;
     }
+    // Manual bindings simulating RabbitMQ Management setup (RM-D8 / AP-D6).
+    const bindBroker = await amqp.connect(rabbitUri);
+    try {
+      const bindChannel = await bindBroker.createChannel();
+      try {
+        await bindChannel.assertExchange(exchange, 'topic', { durable: true });
+        for (const routingKey of [
+          'timesheet.submitted',
+          'task.review_requested',
+          'project.manager_changed',
+        ]) {
+          await bindChannel.bindQueue(approvalQueue, exchange, routingKey);
+        }
+        if (withActivityLog) {
+          await bindChannel.bindQueue(activityQueue, exchange, '#');
+        }
+      } finally {
+        await bindChannel.close();
+      }
+    } finally {
+      await bindBroker.close();
+    }
     const { buildGateway } = gatewayRequire('./dist/gateway/bootstrap.js');
     const { createGatewayApp } = gatewayRequire('./dist/create-app.js');
     gateway = await buildGateway({
@@ -333,6 +393,8 @@ export async function startResourceStack({ onMismatch } = {}) {
       'identity.me.get',
       'authorization.access.resolve',
       'resource.projects.list',
+      'approval.inbox.list',
+      ...(withActivityLog ? ['activity.list'] : []),
     ])
       await until(
         async () => (await gateway.discovery.resolve(operation)).length === 1,
@@ -369,6 +431,11 @@ export async function startResourceStack({ onMismatch } = {}) {
       request,
       close,
       mongoUri: dbUri.toString(),
+      rabbitUri,
+      exchange,
+      resourceQueue,
+      approvalQueue,
+      activityQueue: withActivityLog ? activityQueue : undefined,
       get lastRequest() {
         return lastRequest;
       },

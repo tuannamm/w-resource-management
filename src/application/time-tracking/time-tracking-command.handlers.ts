@@ -9,19 +9,20 @@ import type {
   IdGenerator,
   ProjectFactsPort,
   TimeTrackingRepository,
+  UserLabelReaderPort,
 } from './ports';
-import { requireOwnedEntry, requireTimesheet } from './require-records';
+import type {
+  TimesheetSubmittedPublisher,
+  TransactionRunner,
+} from '../ports/task-completion.ports';
+import { requireOwnedEntry } from './require-records';
 import { requireWeekUnlocked, validateEntry } from './entry-rules';
 import { entryView, timesheetView } from './time-tracking.views';
-import { reviewedSheet } from './timesheet-review';
 import {
   CreateTimeEntryCommand,
   UpdateTimeEntryCommand,
   DeleteTimeEntryCommand,
   SubmitTimesheetCommand,
-  ApproveTimesheetCommand,
-  RejectTimesheetCommand,
-  ReopenTimesheetCommand,
 } from './time-tracking.commands';
 export class CreateTimeEntryHandler {
   constructor(
@@ -94,107 +95,54 @@ export class DeleteTimeEntryHandler {
     await this.repository.deleteEntry(id, actor.userId);
   }
 }
+const MAX_USER_LABEL_LENGTH = 170;
+
 export class SubmitTimesheetHandler {
   constructor(
     private readonly repository: TimeTrackingRepository,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly uow: TransactionRunner,
+    private readonly userLabels: UserLabelReaderPort,
+    private readonly events: TimesheetSubmittedPublisher,
   ) {}
   async execute({ actor, weekStart }: SubmitTimesheetCommand) {
     requireMonday(weekStart);
-    const stored = await this.repository.sheetForWeek(actor.userId, weekStart);
-    transition(stored?.status ?? 'draft', 'submitted');
-    const now = this.clock.now();
-    const sheet: Timesheet = {
-      id: stored?.id ?? this.ids.next(),
-      userId: actor.userId,
-      weekStart,
-      status: 'submitted',
-      submittedAt: now,
-      createdAt: stored?.createdAt ?? now,
-      updatedAt: now,
-      version: (stored?.version ?? 0) + 1,
-    };
-    // Standalone Mongo has no transaction spanning this write and an entry write; the contract accepts that race.
-    await this.repository.saveSheet(sheet, stored?.version ?? 0);
-    return timesheetView(
-      this.repository,
-      sheet,
-      actor.userId,
-      weekStart,
-      false,
-    );
-  }
-}
-export class ApproveTimesheetHandler {
-  constructor(
-    private readonly repository: TimeTrackingRepository,
-    private readonly clock: Clock,
-  ) {}
-  async execute({ actor, id, note }: ApproveTimesheetCommand) {
-    const sheet = await requireTimesheet(this.repository, id);
-    const next = reviewedSheet(
-      sheet,
-      actor,
-      this.clock.now(),
-      'approved',
-      note,
-    );
-    await this.repository.saveSheet(next, sheet.version);
-    return timesheetView(
-      this.repository,
-      next,
-      sheet.userId,
-      sheet.weekStart,
-      false,
-    );
-  }
-}
-export class RejectTimesheetHandler {
-  constructor(
-    private readonly repository: TimeTrackingRepository,
-    private readonly clock: Clock,
-  ) {}
-  async execute({ actor, id, note }: RejectTimesheetCommand) {
-    const sheet = await requireTimesheet(this.repository, id);
-    const next = reviewedSheet(
-      sheet,
-      actor,
-      this.clock.now(),
-      'rejected',
-      note,
-    );
-    await this.repository.saveSheet(next, sheet.version);
-    return timesheetView(
-      this.repository,
-      next,
-      sheet.userId,
-      sheet.weekStart,
-      false,
-    );
-  }
-}
-export class ReopenTimesheetHandler {
-  constructor(
-    private readonly repository: TimeTrackingRepository,
-    private readonly clock: Clock,
-  ) {}
-  async execute({ actor, id }: ReopenTimesheetCommand) {
-    const sheet = await requireTimesheet(this.repository, id);
-    const next = reviewedSheet(
-      sheet,
-      actor,
-      this.clock.now(),
-      'draft',
-      undefined,
-    );
-    await this.repository.saveSheet(next, sheet.version);
-    return timesheetView(
-      this.repository,
-      next,
-      sheet.userId,
-      sheet.weekStart,
-      false,
-    );
+    const resolved = (await this.userLabels.readLabel(actor.userId))?.trim();
+    const userLabel = (
+      resolved && resolved.length > 0 ? resolved : actor.userId
+    ).slice(0, MAX_USER_LABEL_LENGTH);
+    return this.uow.run(async () => {
+      const stored = await this.repository.sheetForWeek(
+        actor.userId,
+        weekStart,
+      );
+      transition(stored?.status ?? 'draft', 'submitted');
+      const now = this.clock.now();
+      const sheet: Timesheet = {
+        id: stored?.id ?? this.ids.next(),
+        userId: actor.userId,
+        weekStart,
+        status: 'submitted',
+        submittedAt: now,
+        createdAt: stored?.createdAt ?? now,
+        updatedAt: now,
+        version: (stored?.version ?? 0) + 1,
+      };
+      await this.repository.saveSheet(sheet, stored?.version ?? 0);
+      await this.events.publish({
+        timesheetId: sheet.id,
+        userId: sheet.userId,
+        weekStart: sheet.weekStart,
+        userLabel,
+      });
+      return timesheetView(
+        this.repository,
+        sheet,
+        actor.userId,
+        weekStart,
+        false,
+      );
+    });
   }
 }

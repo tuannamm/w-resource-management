@@ -11,7 +11,7 @@ import { EventPublishModule } from '@lib-infrastructure/events';
 import type { Connection } from 'mongoose';
 import { ChangeTaskStatusCommand } from '../src/application/commands/task.commands';
 import { NestChangeTaskStatusHandler } from '../src/presentation/cqrs/resource.handlers';
-import { TaskCompletedEvent } from '../src/infrastructure/events/task-completed.event';
+import { RESOURCE_INTEGRATION_EVENTS } from '../src/infrastructure/events';
 import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
 import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
 import type { Project } from '../src/domain/project/project';
@@ -48,7 +48,7 @@ beforeAll(async () => {
       CqrsModule.forRoot(),
       DatabaseModule,
       EventPublishModule.forRoot({ relay: { intervalMs: 60000 } }),
-      EventPublishModule.forFeature([TaskCompletedEvent]),
+      EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
     ],
   }).compile();
   await testingModule.init();
@@ -103,7 +103,7 @@ beforeEach(async () => {
     projectId,
     number: 1,
     title: 'Complete atomically',
-    status: 'in_review',
+    status: 'in_progress',
     priority: 'medium',
     assigneeId: actor.userId,
     reporterId: actor.userId,
@@ -119,8 +119,10 @@ beforeEach(async () => {
 it('rolls back both the saved task and staged outbox row when work fails before commit', async () => {
   await expect(
     uow.run(async () => {
-      await handler.execute(new ChangeTaskStatusCommand(actor, taskId, 'done'));
-      expect((await tasks.find(taskId))?.status).toBe('done');
+      await handler.execute(
+        new ChangeTaskStatusCommand(actor, taskId, 'in_review'),
+      );
+      expect((await tasks.find(taskId))?.status).toBe('in_review');
       uow.beforeCommit(async () => {
         expect(
           await connection
@@ -132,7 +134,7 @@ it('rolls back both the saved task and staged outbox row when work fails before 
     }),
   ).rejects.toThrow('failure after save and publish');
   expect(await tasks.find(taskId)).toMatchObject({
-    status: 'in_review',
+    status: 'in_progress',
     version: 1,
     updatedAt: now,
   });
@@ -141,11 +143,15 @@ it('rolls back both the saved task and staged outbox row when work fails before 
   );
 });
 
-it('commits exactly one completion row and does not add another on a repeated done command', async () => {
-  await handler.execute(new ChangeTaskStatusCommand(actor, taskId, 'done'));
-  await handler.execute(new ChangeTaskStatusCommand(actor, taskId, 'done'));
+it('commits exactly one review_requested row and does not add another on a repeated in_review command', async () => {
+  await handler.execute(
+    new ChangeTaskStatusCommand(actor, taskId, 'in_review'),
+  );
+  await handler.execute(
+    new ChangeTaskStatusCommand(actor, taskId, 'in_review'),
+  );
   expect(await tasks.find(taskId)).toMatchObject({
-    status: 'done',
+    status: 'in_review',
     version: 2,
   });
   const rows = await connection
@@ -153,13 +159,22 @@ it('commits exactly one completion row and does not add another on a repeated do
     .find({ source: 'w-resource-management' })
     .toArray();
   expect(rows).toHaveLength(1);
-  expect(rows[0].envelope.activity).toEqual({target:{type:'task',id:taskId,label:'Complete atomically'},scope:{projectId,label:'Rollback'}});
+  expect(rows[0].routingKey).toBe('task.review_requested');
+  expect(rows[0].envelope.approval).toEqual({
+    intent: 'request',
+    subject: { type: 'task', id: taskId, label: 'Complete atomically' },
+    scope: { projectId, label: 'Rollback' },
+    approvers: [actor.userId],
+  });
+  expect(rows[0].envelope.activity).toEqual({
+    target: { type: 'task', id: taskId, label: 'Complete atomically' },
+    scope: { projectId, label: 'Rollback' },
+  });
   expect(rows[0].envelope.data).toEqual({
-    taskTitle: 'Complete atomically',
-    projectName: 'Rollback',
     taskId,
     projectId,
-    completedBy: actor.userId,
-    completedAt: now,
+    taskTitle: 'Complete atomically',
+    projectName: 'Rollback',
+    managerId: actor.userId,
   });
 });

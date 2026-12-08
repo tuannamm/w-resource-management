@@ -180,4 +180,21 @@ export class MongoProjectRepository implements ProjectRepository {
       .exec();
     return result.modifiedCount === 1;
   }
+  async lockManager(
+    projectId: string,
+    expectedManagerId: string,
+  ): Promise<boolean> {
+    const session = this.uow?.currentSession();
+    const result = await this.model.collection.updateOne(
+      {
+        _id: projectId as any,
+        deletedAt: null,
+        status: 'active',
+        managerId: expectedManagerId,
+      },
+      { $inc: { managerLockSeq: 1 } },
+      session ? { session } : undefined,
+    );
+    return result.matchedCount === 1;
+  }
 }

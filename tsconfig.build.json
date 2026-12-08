@@ -19,6 +19,9 @@
       "path": "../lib-infrastructure/libs/events/tsconfig.lib.json"
     },
     {
+      "path": "../lib-infrastructure/libs/rabbitmq/tsconfig.lib.json"
+    },
+    {
       "path": "../lib-infrastructure/libs/database/tsconfig.lib.json"
     },
     {

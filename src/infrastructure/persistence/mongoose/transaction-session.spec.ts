@@ -2,9 +2,10 @@ import type { Connection } from 'mongoose';
 import type { UnitOfWork } from '@lib-infrastructure/database';
 import { MongoTaskRepository } from './task.repository';
 import { MongoProjectRepository } from './project.repository';
+import { fromDocument } from './persistence-mapper';
 import type { Task } from '../../../domain/task/task';
 
-it('uses the current transaction session for the task/project reads and task save', async () => {
+it('uses the current transaction session for the task/project reads, manager lock, and task save', async () => {
   const session = { marker: 'transaction-session' };
   const currentSession = jest.fn(() => session);
   const query = {
@@ -12,9 +13,11 @@ it('uses the current transaction session for the task/project reads and task sav
     lean: jest.fn().mockReturnThis(),
     exec: jest.fn().mockResolvedValue(null),
   };
+  const updateOne = jest.fn(async () => ({ matchedCount: 1 }));
   const model = {
     findOne: jest.fn(() => query),
     replaceOne: jest.fn(() => ({ exec: async () => ({ modifiedCount: 1 }) })),
+    collection: { updateOne },
   };
   const connection = {
     models: {
@@ -29,6 +32,15 @@ it('uses the current transaction session for the task/project reads and task sav
   await tasks.find('task');
   await projects.find('project');
   expect(query.session.mock.calls).toEqual([[session], [session]]);
+  expect(await projects.lockManager('project', 'pm-1')).toBe(true);
+  expect(updateOne).toHaveBeenCalledWith(
+    { _id: 'project', deletedAt: null, status: 'active', managerId: 'pm-1' },
+    { $inc: { managerLockSeq: 1 } },
+    { session },
+  );
+  expect(
+    fromDocument({ _id: 'project', name: 'P', managerLockSeq: 3 }),
+  ).toEqual({ id: 'project', name: 'P' });
   const task = { id: 'task', status: 'done', version: 2 } as Task;
   await tasks.save(task, 1);
   expect(model.replaceOne).toHaveBeenCalledWith(

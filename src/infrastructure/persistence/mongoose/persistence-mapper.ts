@@ -1,7 +1,7 @@
 export const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function fromDocument<T>(document: any): T {
-  const { _id, ...rest } = document;
+  const { _id, managerLockSeq: _managerLockSeq, ...rest } = document;
   const iso = (value: unknown) =>
     value instanceof Date ? value.toISOString() : value;
   for (const field of [
@@ -9,6 +9,7 @@ export function fromDocument<T>(document: any): T {
     'updatedAt',
     'deletedAt',
     'managerAssignedAt',
+    'reviewedAt',
   ]) {
     if (field in rest) rest[field] = iso(rest[field]);
   }

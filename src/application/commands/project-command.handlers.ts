@@ -5,6 +5,10 @@ import type {
   IdGenerator,
   ProjectRepository,
 } from '../ports/resource.ports';
+import type {
+  ProjectManagerChangedPublisher,
+  TransactionRunner,
+} from '../ports/task-completion.ports';
 import {
   checkDates,
   checkVersion,
@@ -144,12 +148,23 @@ export class SetProjectManagerHandler {
   constructor(
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
+    private readonly events: ProjectManagerChangedPublisher,
   ) {}
   async execute({ actor, id, userId }: SetProjectManagerCommand) {
-    const project = await loadProject(this.projects, id, actor);
-    if (!setManager(project, userId, actor.userId, this.clock.now()))
+    return this.uow.run(async () => {
+      const project = await loadProject(this.projects, id, actor);
+      const previousManagerId = project.managerId;
+      if (!setManager(project, userId, actor.userId, this.clock.now()))
+        return projectView(project, actor);
+      await saveProject(this.projects, this.clock, project);
+      await this.events.publish({
+        projectId: project.id,
+        projectName: project.name,
+        previousManagerId,
+        managerId: project.managerId,
+      });
       return projectView(project, actor);
-    await saveProject(this.projects, this.clock, project);
-    return projectView(project, actor);
+    });
   }
 }

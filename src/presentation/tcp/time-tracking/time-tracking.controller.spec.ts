@@ -1,16 +1,13 @@
 import 'reflect-metadata';
 import type { CommandBus, QueryBus } from '@nestjs/cqrs';
-import {
-  SubmitTimesheetCommand,
-  ReopenTimesheetCommand,
-} from '../../../application/time-tracking/time-tracking.commands';
+import { SubmitTimesheetCommand } from '../../../application/time-tracking/time-tracking.commands';
 import { TimeTrackingController } from './time-tracking.controller';
 const actor = {
   userId: 'user',
   issuer: 'issuer',
   permissions: new Set<string>(),
 };
-it('maps flat submit and reopen inputs to commands', () => {
+it('maps flat submit input to command', () => {
   const execute = jest.fn();
   const controller = new TimeTrackingController(
     { execute } as unknown as CommandBus,
@@ -20,6 +17,4 @@ it('maps flat submit and reopen inputs to commands', () => {
   expect(execute).toHaveBeenCalledWith(
     new SubmitTimesheetCommand(actor, '2026-11-23'),
   );
-  controller.reopen({ timesheetId: 'id' }, actor);
-  expect(execute).toHaveBeenCalledWith(new ReopenTimesheetCommand(actor, 'id'));
 });

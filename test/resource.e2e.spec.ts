@@ -26,6 +26,15 @@ function today() {
     .join('-');
 }
 const keyHeader = (key) => ({ 'idempotency-key': key });
+async function eventually(read, accept, description = 'condition') {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const value = await read();
+    if (accept(value)) return value;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.fail(`Timed out waiting for ${description}`);
+}
 
 // Keep running independent groups after mismatches; only missing prerequisites block dependent checks.
 test('resource round through JWT → gateway → registry → TCP → real services and stores', async () => {
@@ -383,7 +392,7 @@ test('resource round through JWT → gateway → registry → TCP → real servi
           409,
           'INVALID_TRANSITION',
         );
-        for (const status of ['in_progress', 'in_review', 'done'])
+        for (const status of ['in_progress', 'in_review'])
           check.equal(
             (
               await request(
@@ -401,18 +410,44 @@ test('resource round through JWT → gateway → registry → TCP → real servi
           'POST',
           `/tasks/${firstTask.id}/status`,
           'memberA',
+          { status: 'done' },
+          409,
+          'APPROVAL_PENDING',
+        );
+        await request(
+          'POST',
+          `/tasks/${firstTask.id}/status`,
+          'memberB',
           { status: 'in_progress' },
-          403,
-          'FORBIDDEN',
+          409,
+          'APPROVAL_PENDING',
         );
-        check.equal(
-          (
-            await request('POST', `/tasks/${firstTask.id}/status`, 'memberB', {
-              status: 'in_progress',
-            })
-          ).status,
-          'in_progress',
+        const taskApproval = await eventually(
+          async () =>
+            (
+              await request(
+                'GET',
+                '/approvals?subjectType=task',
+                'memberB',
+              )
+            ).items.find((item) => item.subject?.id === firstTask.id),
+          Boolean,
+          'task approval in PM inbox',
         );
+        await request(
+          'POST',
+          `/approvals/${taskApproval.id}/reject`,
+          'memberB',
+          { note: 'Needs polish' },
+        );
+        const rejectedTask = await eventually(
+          () => request('GET', `/tasks/${firstTask.id}`, 'memberA'),
+          (task) => task.status === 'in_progress',
+          'task returned to in_progress after rejection',
+        );
+        check.equal(rejectedTask.status, 'in_progress');
+        check.equal(rejectedTask.reviewedBy, users.memberB.id);
+        check.equal(rejectedTask.reviewNote, 'Needs polish');
         const retitled = await request(
           'PATCH',
           `/tasks/${firstTask.id}`,
@@ -670,7 +705,7 @@ test('resource round through JWT → gateway → registry → TCP → real servi
     );
     await runGroup(
       8,
-      'virtual/empty weeks, locking, self-review ban, rejection, admin approval and reopen',
+      'virtual/empty weeks, locking, auto-approval for senior, rejection/resubmit/approval via w-manage-approval',
       [
         [entry?.id, 'time entry'],
         [entryInput, 'time entry input'],
@@ -684,14 +719,12 @@ test('resource round through JWT → gateway → registry → TCP → real servi
         if (empty.id) {
           check.equal(empty.totalMinutes, 0);
           check.equal(empty.status, 'submitted');
-          await request(
-            'POST',
-            `/timesheets/${empty.id}/approve`,
-            'senior',
-            {},
-            403,
-            'SELF_APPROVAL_FORBIDDEN',
+          const autoApproved = await eventually(
+            () => request('GET', `/timesheets/${empty.id}`, 'senior'),
+            (sheet) => sheet.status === 'approved',
+            'senior empty timesheet auto-approval',
           );
+          check.equal(autoApproved.reviewedBy, users.senior.id);
         }
         await request(
           'GET',
@@ -708,7 +741,7 @@ test('resource round through JWT → gateway → registry → TCP → real servi
         );
         requireValue(
           submitted.id,
-          'timesheet submission failed; lock/review/reopen checks require a stored timesheet',
+          'timesheet submission failed; lock/approval checks require a stored timesheet',
         );
         check.equal(submitted.totalMinutes, 1440);
         check.equal(submitted.status, 'submitted');
@@ -736,49 +769,98 @@ test('resource round through JWT → gateway → registry → TCP → real servi
           409,
           'TIMESHEET_LOCKED',
         );
+        const firstApproval = await eventually(
+          async () =>
+            (
+              await request(
+                'GET',
+                '/approvals?subjectType=timesheet',
+                'senior',
+              )
+            ).items.find((item) => item.subject?.id === submitted.id),
+          Boolean,
+          'timesheet approval in senior inbox',
+        );
         await request(
           'POST',
-          `/timesheets/${submitted.id}/reject`,
+          `/approvals/${firstApproval.id}/reject`,
           'senior',
           {},
           400,
           'VALIDATION_ERROR',
         );
-        check.equal(
-          (
-            await request(
-              'POST',
-              `/timesheets/${submitted.id}/reject`,
-              'senior',
-              {
-                note: 'Please review',
-              },
-            )
-          ).status,
-          'rejected',
-        );
-        await request('POST', `/me/timesheets/${weekStart}/submit`, 'memberB');
-        const approved = await request(
+        await request(
           'POST',
-          `/timesheets/${submitted.id}/approve`,
+          `/approvals/${firstApproval.id}/reject`,
+          'senior',
+          { note: 'Please review' },
+        );
+        const rejectedSheet = await eventually(
+          () => request('GET', `/timesheets/${submitted.id}`, 'senior'),
+          (sheet) => sheet.status === 'rejected',
+          'timesheet rejected via approval event',
+        );
+        check.equal(rejectedSheet.status, 'rejected');
+        check.equal(rejectedSheet.reviewNote, 'Please review');
+        await request('PATCH', `/time-entries/${entry.id}`, 'memberB', {
+          note: 'Editable after reject',
+        });
+        await request('POST', `/me/timesheets/${weekStart}/submit`, 'memberB');
+        const secondApproval = await eventually(
+          async () =>
+            (
+              await request(
+                'GET',
+                '/approvals?subjectType=timesheet',
+                'senior',
+              )
+            ).items.find(
+              (item) =>
+                item.subject?.id === submitted.id &&
+                item.id !== firstApproval.id,
+            ),
+          Boolean,
+          'second timesheet approval round in senior inbox',
+        );
+        await request(
+          'POST',
+          `/approvals/${secondApproval.id}/approve`,
           'admin',
+          { note: 'Admin cannot decide' },
+          403,
+          'FORBIDDEN',
+        );
+        await request(
+          'POST',
+          `/approvals/${secondApproval.id}/approve`,
+          'senior',
           { note: 'Accepted' },
         );
-        check.equal(approved.status, 'approved');
-        check.equal(approved.reviewedBy, users.admin.id);
-        check.equal(
-          (
-            await request(
-              'POST',
-              `/timesheets/${submitted.id}/reopen`,
-              'senior',
-            )
-          ).status,
-          'draft',
+        const approved = await eventually(
+          () => request('GET', `/timesheets/${submitted.id}`, 'senior'),
+          (sheet) => sheet.status === 'approved',
+          'timesheet approved via approval event',
         );
-        await request('PATCH', `/time-entries/${entry.id}`, 'memberB', {
-          note: 'Unlocked after reopen',
-        });
+        check.equal(approved.status, 'approved');
+        check.equal(approved.reviewedBy, users.senior.id);
+        check.equal(approved.reviewNote, 'Accepted');
+        await request(
+          'PATCH',
+          `/time-entries/${entry.id}`,
+          'memberB',
+          { note: 'Still locked after approval' },
+          409,
+          'TIMESHEET_LOCKED',
+        );
+        for (const action of ['approve', 'reject', 'reopen']) {
+          await request(
+            'POST',
+            `/timesheets/${submitted.id}/${action}`,
+            'senior',
+            {},
+            404,
+          );
+        }
       },
     );
     await runGroup(
@@ -850,12 +932,13 @@ test('resource round through JWT → gateway → registry → TCP → real servi
           'projects:read-all',
           'projects:manage-all',
           'timesheets:read-all',
-          'timesheets:approve',
+          'approvals:decide',
         ])
           check.ok(
             access.permissions.includes(permission),
             `Senior seed grant includes ${permission}`,
           );
+        check.ok(!access.permissions.includes('timesheets:approve'));
         check.ok(!access.permissions.includes('projects:delete'));
       },
     );

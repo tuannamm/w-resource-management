@@ -6,34 +6,51 @@ const allowed = new Set([
   'todo:in_progress',
   'in_progress:todo',
   'in_progress:in_review',
-  'in_review:in_progress',
-  'in_review:done',
-  'done:in_progress',
 ]);
 
 describe('task status transitions', () => {
   it.each(
     statuses.flatMap((from) => statuses.map((to) => [from, to] as const)),
   )('%s -> %s follows the state machine', (from, to) => {
-    if (from === to) expect(changeTaskStatus(from, to, true)).toBe(false);
+    if (from === to) expect(changeTaskStatus(from, to)).toBe(false);
     else if (allowed.has(`${from}:${to}`))
-      expect(changeTaskStatus(from, to, true)).toBe(true);
+      expect(changeTaskStatus(from, to)).toBe(true);
     else {
-      expect(() => changeTaskStatus(from, to, true)).toThrow(DomainError);
+      const expectedCode =
+        from === 'in_review' ? 'APPROVAL_PENDING' : 'INVALID_TRANSITION';
+      expect(() => changeTaskStatus(from, to)).toThrow(DomainError);
       try {
-        changeTaskStatus(from, to, true);
+        changeTaskStatus(from, to);
       } catch (error) {
         expect(error).toMatchObject({
-          code: 'INVALID_TRANSITION',
+          code: expectedCode,
           details: { from, to },
         });
       }
     }
   });
 
-  it('only allows a manager to reopen a done task', () => {
-    expect(() => changeTaskStatus('done', 'in_progress', false)).toThrow(
-      expect.objectContaining({ code: 'FORBIDDEN' }),
-    );
-  });
+  it.each<TaskStatus>(['todo', 'in_progress', 'done'])(
+    'rejects manual transition in_review -> %s with APPROVAL_PENDING',
+    (to) => {
+      expect(() => changeTaskStatus('in_review', to)).toThrow(
+        expect.objectContaining({
+          code: 'APPROVAL_PENDING',
+          details: { from: 'in_review', to },
+        }),
+      );
+    },
+  );
+
+  it.each<TaskStatus>(['todo', 'in_progress', 'in_review'])(
+    'rejects reopening done -> %s with INVALID_TRANSITION',
+    (to) => {
+      expect(() => changeTaskStatus('done', to)).toThrow(
+        expect.objectContaining({
+          code: 'INVALID_TRANSITION',
+          details: { from: 'done', to },
+        }),
+      );
+    },
+  );
 });

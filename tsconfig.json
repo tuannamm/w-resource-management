@@ -34,6 +34,9 @@
       "path": "../lib-infrastructure/libs/events"
     },
     {
+      "path": "../lib-infrastructure/libs/rabbitmq"
+    },
+    {
       "path": "../lib-infrastructure/libs/database"
     },
     {

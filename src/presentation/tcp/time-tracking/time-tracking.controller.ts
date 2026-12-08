@@ -11,9 +11,6 @@ import {
   UpdateTimeEntryCommand,
   DeleteTimeEntryCommand,
   SubmitTimesheetCommand,
-  ApproveTimesheetCommand,
-  RejectTimesheetCommand,
-  ReopenTimesheetCommand,
 } from '../../../application/time-tracking/time-tracking.commands';
 import {
   ListMyTimeEntriesQuery,
@@ -32,9 +29,6 @@ import {
   SubmitTimesheetInput,
   ListTimesheetsInput,
   GetTimesheetInput,
-  ApproveTimesheetInput,
-  RejectTimesheetInput,
-  ReopenTimesheetInput,
 } from '../dto/inputs';
 import { ResourceErrorFilter } from '../filters/resource-error.filter';
 @Controller()
@@ -122,32 +116,5 @@ export class TimeTrackingController {
     @CurrentActor() _actor: GatewayActor,
   ) {
     return this.queries.execute(new GetTimesheetQuery(input.timesheetId));
-  }
-  @MessagePattern('resource.timesheets.approve')
-  approve(
-    @Payload() input: ApproveTimesheetInput,
-    @CurrentActor() actor: GatewayActor,
-  ) {
-    return this.commands.execute(
-      new ApproveTimesheetCommand(actor, input.timesheetId, input.note),
-    );
-  }
-  @MessagePattern('resource.timesheets.reject')
-  reject(
-    @Payload() input: RejectTimesheetInput,
-    @CurrentActor() actor: GatewayActor,
-  ) {
-    return this.commands.execute(
-      new RejectTimesheetCommand(actor, input.timesheetId, input.note),
-    );
-  }
-  @MessagePattern('resource.timesheets.reopen')
-  reopen(
-    @Payload() input: ReopenTimesheetInput,
-    @CurrentActor() actor: GatewayActor,
-  ) {
-    return this.commands.execute(
-      new ReopenTimesheetCommand(actor, input.timesheetId),
-    );
   }
 }

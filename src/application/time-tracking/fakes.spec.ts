@@ -3,6 +3,7 @@ import {
   IdGenerator,
   ProjectFactsPort,
   TimeTrackingRepository,
+  UserLabelReaderPort,
   type EntryFilter,
   type MyEntryPageFilter,
   type ProjectEntryPageFilter,
@@ -164,6 +165,12 @@ export class FakeIds extends IdGenerator {
   seq = 0;
   next() {
     return `00000000-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`;
+  }
+}
+export class FakeUserLabels extends UserLabelReaderPort {
+  labels = new Map<string, string>();
+  async readLabel(userId: string) {
+    return this.labels.get(userId) ?? null;
   }
 }
 it('fake clock supplies a stable local date', () =>

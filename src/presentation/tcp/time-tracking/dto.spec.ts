@@ -3,7 +3,6 @@ import {
   CreateTimeEntryDto,
   EntryRangeDto,
   ListTimesheetsDto,
-  RejectDto,
   UpdateTimeEntryDto,
 } from '../dto/time-tracking.dto';
 import { parseGatewayInput } from '@lib-infrastructure/gateway-rpc/worker';
@@ -97,11 +96,3 @@ it('uses pagination defaults and validates sort, limits, and cursor/anchor exclu
     code: 'VALIDATION_ERROR',
   });
 });
-it.each(['', '   ', null])(
-  'requires nonempty rejection reason %j',
-  async (note) => {
-    await expect(dto(RejectDto, { note })).rejects.toMatchObject({
-      code: 'VALIDATION_ERROR',
-    });
-  },
-);

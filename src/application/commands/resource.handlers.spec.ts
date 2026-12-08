@@ -21,6 +21,7 @@ import {
   ArchiveProjectCommand,
   CreateProjectCommand,
   DeleteProjectCommand,
+  SetProjectManagerCommand,
   UpdateProjectCommand,
 } from '../commands/project.commands';
 import {
@@ -103,6 +104,15 @@ function setup() {
       projects.set(p.id, clone(p));
       return true;
     },
+    lockManager: async (projectId, expectedManagerId) => {
+      const p = projects.get(projectId);
+      return Boolean(
+        p &&
+          !p.deletedAt &&
+          p.status === 'active' &&
+          p.managerId === expectedManagerId,
+      );
+    },
   };
   const taskRepo: TaskRepository = {
     find: async (id) => {
@@ -179,6 +189,8 @@ function setup() {
   let next = 0;
   const ids: IdGenerator = { next: () => `id-${++next}` };
   const clock: Clock = { now: () => '2026-11-30T00:00:00.000Z' };
+  const managerChangedEvents: unknown[] = [];
+  const taskReviewEvents: unknown[] = [];
   return {
     handlers: {
       ListProjects: new ListProjectsHandler(projectRepo),
@@ -188,7 +200,12 @@ function setup() {
       ArchiveProject: new ArchiveProjectHandler(projectRepo, clock),
       RestoreProject: new RestoreProjectHandler(projectRepo, clock),
       DeleteProject: new DeleteProjectHandler(projectRepo, clock),
-      SetProjectManager: new SetProjectManagerHandler(projectRepo, clock),
+      SetProjectManager: new SetProjectManagerHandler(
+        projectRepo,
+        clock,
+        { run: (fn) => fn() },
+        { publish: (data) => { managerChangedEvents.push(data); } },
+      ),
       ListMembers: new ListMembersHandler(projectRepo),
       AddProjectMember: new AddProjectMemberHandler(projectRepo, clock),
       RemoveProjectMember: new RemoveProjectMemberHandler(
@@ -206,7 +223,7 @@ function setup() {
         taskRepo,
         clock,
         { run: (fn) => fn() },
-        { publish: () => undefined },
+        { publish: (data) => { taskReviewEvents.push(data); } },
       ),
       AssignTask: new AssignTaskHandler(projectRepo, taskRepo, clock),
       DeleteTask: new DeleteTaskHandler(projectRepo, taskRepo, clock),
@@ -215,6 +232,8 @@ function setup() {
     tasks,
     projectRepo,
     taskRepo,
+    managerChangedEvents,
+    taskReviewEvents,
   };
 }
 describe('resource use-case handlers', () => {
@@ -606,20 +625,48 @@ describe('resource use-case handlers', () => {
     await handlers.ChangeTaskStatus.execute(
       new ChangeTaskStatusCommand(member, t.id, 'in_review'),
     );
-    await handlers.ChangeTaskStatus.execute(
-      new ChangeTaskStatusCommand(member, t.id, 'done'),
-    );
     await expect(
       handlers.ChangeTaskStatus.execute(
-        new ChangeTaskStatusCommand(member, t.id, 'in_progress'),
+        new ChangeTaskStatusCommand(member, t.id, 'done'),
       ),
-    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    ).rejects.toMatchObject({ code: 'APPROVAL_PENDING' });
+    await expect(
+      handlers.ChangeTaskStatus.execute(
+        new ChangeTaskStatusCommand(pm, t.id, 'in_progress'),
+      ),
+    ).rejects.toMatchObject({ code: 'APPROVAL_PENDING' });
     await handlers.ArchiveProject.execute(new ArchiveProjectCommand(pm, p.id));
     await expect(
       handlers.UpdateTask.execute(
         new UpdateTaskCommand(pm, t.id, { title: 'No' }),
       ),
     ).rejects.toMatchObject({ code: 'PROJECT_ARCHIVED' });
+  });
+  it('publishes project.manager_changed only when the manager actually changes', async () => {
+    const { handlers, managerChangedEvents } = setup();
+    const admin = actor('admin', 'projects:manage-all');
+    const p = await handlers.CreateProject.execute(
+      new CreateProjectCommand(admin, {
+        key: 'PM',
+        name: 'Project',
+        managerId: 'pm-1',
+      }),
+    );
+    await handlers.SetProjectManager.execute(
+      new SetProjectManagerCommand(admin, p.id, 'pm-1'),
+    );
+    expect(managerChangedEvents).toHaveLength(0);
+    await handlers.SetProjectManager.execute(
+      new SetProjectManagerCommand(admin, p.id, 'pm-2'),
+    );
+    expect(managerChangedEvents).toEqual([
+      {
+        projectId: p.id,
+        projectName: 'Project',
+        previousManagerId: 'pm-1',
+        managerId: 'pm-2',
+      },
+    ]);
   });
   it('ListMyTasksHandler traverses multiple cursor pages of visible projects', async () => {
     const { handlers, projects, tasks } = setup();

@@ -49,6 +49,7 @@ export interface ProjectRepository {
   list(filter: ProjectFilter): Promise<Page<Project>>;
   create(project: Project): Promise<void>;
   save(project: Project, expectedVersion: number): Promise<boolean>;
+  lockManager(projectId: string, expectedManagerId: string): Promise<boolean>;
 }
 export interface TaskRepository {
   find(id: string): Promise<Task | null>;

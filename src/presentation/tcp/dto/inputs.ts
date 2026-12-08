@@ -23,8 +23,6 @@ import {
   ProjectEntryRangeDto,
   WeekStartDto,
   ListTimesheetsDto,
-  ReviewDto,
-  RejectDto,
 } from './time-tracking.dto';
 export class ListProjectsInput extends ProjectQueryDto {}
 export class CreateProjectInput extends ProjectCreateDto {}
@@ -101,10 +99,3 @@ export class ListTimesheetsInput extends ListTimesheetsDto {}
 export class GetTimesheetInput {
   @IsUuidV4() timesheetId: string;
 }
-export class ApproveTimesheetInput extends ReviewDto {
-  @IsUuidV4() timesheetId: string;
-}
-export class RejectTimesheetInput extends RejectDto {
-  @IsUuidV4() timesheetId: string;
-}
-export class ReopenTimesheetInput extends GetTimesheetInput {}

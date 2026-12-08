@@ -74,6 +74,7 @@ function setup() {
     list: jest.fn(),
     create: jest.fn(),
     save: jest.fn(async () => true),
+    lockManager: jest.fn(async () => true),
   };
   const tasks: TaskRepository = {
     find: jest.fn(async () => structuredClone(task)),

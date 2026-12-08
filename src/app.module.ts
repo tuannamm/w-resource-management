@@ -1,7 +1,8 @@
-import { ListProjectActivitiesHandler } from './presentation/cqrs/project-activities';
-import { DiscoveredActivityLogClient } from './infrastructure/activity-log.client';
+import { randomUUID } from 'node:crypto';
+import { Module, type DynamicModule } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { CqrsModule, EventBus } from '@nestjs/cqrs';
 import { HealthModule } from '@lib-infrastructure/core';
-import { ServiceDiscoveryModule } from '@org/service-discovery-client';
 import {
   DatabaseModule,
   UnitOfWork,
@@ -9,97 +10,209 @@ import {
   getDatabaseConnectionToken,
   type DatabaseConnection,
 } from '@lib-infrastructure/database';
-import { EventPublishModule } from '@lib-infrastructure/events';
-import { TaskCompletedEvent } from './infrastructure/events/task-completed.event';
-import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
-import { CqrsModule } from '@nestjs/cqrs';
-import { randomUUID } from 'node:crypto';
+import {
+  EventConsumeModule,
+  EventPublishModule,
+  type EventRelayOptions,
+} from '@lib-infrastructure/events';
+import { RabbitMQModule, RabbitMQService } from '@lib-infrastructure/rabbitmq';
+import { ServiceDiscoveryModule } from '@org/service-discovery-client';
+import { ApplyApprovalDecisionHandler } from './application/commands/apply-approval-decision.handler';
+import type {
+  Clock as ResourceClock,
+  ProjectRepository,
+  TaskRepository,
+} from './application/ports/resource.ports';
+import {
+  Clock as TimeTrackingClock,
+  TimeTrackingRepository,
+} from './application/time-tracking/ports';
 import {
   PROJECT_REPOSITORY,
   RESOURCE_CLOCK,
   RESOURCE_IDS,
   TASK_REPOSITORY,
 } from './bootstrap/tokens';
+import { DiscoveredActivityLogClient } from './infrastructure/activity-log.client';
+import {
+  RESOURCE_INTEGRATION_EVENTS,
+  TaskCompletedEvent,
+} from './infrastructure/events';
 import { MongoProjectRepository } from './infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from './infrastructure/persistence/mongoose/task.repository';
+import { ResetLegacyPendingApprovalsMigration } from './infrastructure/persistence/mongoose/migrations/reset-legacy-pending-approvals.migration';
+import { ListProjectActivitiesHandler } from './presentation/cqrs/project-activities';
 import { ResourceCqrsHandlers } from './presentation/cqrs/resource.handlers';
+import { ApprovalEventsController } from './presentation/events/approval-events.controller';
+import { ResourceGatewayRpcModule } from './presentation/tcp/gateway-rpc.module';
 import { MemberController } from './presentation/tcp/member.controller';
 import { ProjectController } from './presentation/tcp/project.controller';
 import { ResourceController } from './presentation/tcp/resource.controller';
 import { TaskController } from './presentation/tcp/task.controller';
-
-import { ResourceGatewayRpcModule } from './presentation/tcp/gateway-rpc.module';
 import { TimeTrackingModule } from './time-tracking.module';
 
-@Module({
-  imports: [
-    CqrsModule.forRoot(),
-    ResourceGatewayRpcModule,
-    ConfigModule.forRoot({
-      isGlobal: true,
-      cache: true,
-      validate: (env: Record<string, unknown>) => ({
-        PORT: '4004',
-        RESOURCE_HOST: '127.0.0.1',
-        HEALTH_PORT: '9004',
-        REGISTRY_URL: 'http://localhost:8500',
-        MONGODB_URI:
-          'mongodb://admin:admin123@localhost:27017/project-management?authSource=admin&replicaSet=rs0&directConnection=true',
-        ...env,
+export interface AppModuleOptions {
+  readonly env?: Record<string, string | undefined>;
+  readonly relay?: EventRelayOptions;
+}
+
+const DEFAULT_ENV = {
+  PORT: '4004',
+  RESOURCE_HOST: '127.0.0.1',
+  HEALTH_PORT: '9004',
+  REGISTRY_URL: 'http://localhost:8500',
+  MONGODB_URI:
+    'mongodb://admin:admin123@localhost:27017/project-management?authSource=admin&replicaSet=rs0&directConnection=true',
+  RABBITMQ_URI: 'amqp://guest:guest@localhost:5672',
+  RABBITMQ_QUEUE: 'w-resource-management',
+  RABBITMQ_EXCHANGE: 'pm.events',
+  USERS_COLLECTION: 'users',
+  USERS_ID_FIELD: 'keycloakUserId',
+} as const;
+
+@Module({})
+export class AppModule {
+  static forRoot(options: AppModuleOptions = {}): DynamicModule {
+    const resolvedEnv = { ...process.env, ...options.env };
+    const exchange =
+      resolvedEnv.RABBITMQ_EXCHANGE?.trim() || DEFAULT_ENV.RABBITMQ_EXCHANGE;
+    const rabbitMQ = RabbitMQModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        queue:
+          config.get<string>('RABBITMQ_QUEUE')?.trim() ||
+          DEFAULT_ENV.RABBITMQ_QUEUE,
+        exchange:
+          config.get<string>('RABBITMQ_EXCHANGE')?.trim() ||
+          DEFAULT_ENV.RABBITMQ_EXCHANGE,
       }),
-    }),
-    DatabaseModule,
-    EventPublishModule.forRoot(),
-    EventPublishModule.forFeature([TaskCompletedEvent]),
-    TimeTrackingModule,
-    ServiceDiscoveryModule.forRoot(),
-    HealthModule.forRootAsync({
-      imports: [DatabaseModule],
-      inject: [getDatabaseConnectionToken()],
-      useFactory: (connection: DatabaseConnection) => ({
-        indicators: [createDatabaseIndicator(connection)],
-      }),
-    }),
-  ],
-  controllers: [
-    ResourceController,
-    ProjectController,
-    TaskController,
-    MemberController,
-  ],
-  providers: [
-    DiscoveredActivityLogClient,
-    {
-      provide: ListProjectActivitiesHandler,
-      inject: [PROJECT_REPOSITORY, DiscoveredActivityLogClient],
-      useFactory: (projects, client) =>
-        new ListProjectActivitiesHandler(projects, client),
-    },
-    {
-      provide: PROJECT_REPOSITORY,
-      inject: [getDatabaseConnectionToken(), UnitOfWork],
-      useFactory: async (connection: DatabaseConnection, uow: UnitOfWork) => {
-        const repository = new MongoProjectRepository(connection, uow);
-        await repository.ensureIndexes();
-        return repository;
-      },
-    },
-    {
-      provide: TASK_REPOSITORY,
-      inject: [getDatabaseConnectionToken(), UnitOfWork],
-      useFactory: async (connection: DatabaseConnection, uow: UnitOfWork) => {
-        const repository = new MongoTaskRepository(connection, uow);
-        await repository.ensureIndexes();
-        return repository;
-      },
-    },
-    {
-      provide: RESOURCE_CLOCK,
-      useValue: { now: () => new Date().toISOString() },
-    },
-    { provide: RESOURCE_IDS, useValue: { next: () => randomUUID() } },
-    ...ResourceCqrsHandlers,
-  ],
-})
-export class AppModule {}
+    });
+
+    return {
+      module: AppModule,
+      imports: [
+        CqrsModule.forRoot(),
+        ResourceGatewayRpcModule,
+        ConfigModule.forRoot({
+          isGlobal: true,
+          cache: true,
+          validate: (env: Record<string, unknown>) => ({
+            ...DEFAULT_ENV,
+            ...env,
+            ...options.env,
+          }),
+        }),
+        DatabaseModule,
+        rabbitMQ,
+        EventPublishModule.forRoot({
+          exchange,
+          ...(options.relay !== undefined ? { relay: options.relay } : {}),
+        }),
+        EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
+        EventConsumeModule.forRoot(),
+        TimeTrackingModule,
+        ServiceDiscoveryModule.forRoot(),
+        HealthModule.forRootAsync({
+          imports: [DatabaseModule, rabbitMQ],
+          inject: [getDatabaseConnectionToken(), RabbitMQService],
+          useFactory: (
+            connection: DatabaseConnection,
+            rabbit: RabbitMQService,
+          ) => ({
+            indicators: [
+              createDatabaseIndicator(connection),
+              {
+                name: 'rabbitmq',
+                probes: ['ready'],
+                check: async () => ({ status: rabbit.isReady ? 'up' : 'down' }),
+              },
+            ],
+          }),
+        }),
+      ],
+      controllers: [
+        ResourceController,
+        ProjectController,
+        TaskController,
+        MemberController,
+        ApprovalEventsController,
+      ],
+      providers: [
+        DiscoveredActivityLogClient,
+        {
+          provide: ListProjectActivitiesHandler,
+          inject: [PROJECT_REPOSITORY, DiscoveredActivityLogClient],
+          useFactory: (projects, client) =>
+            new ListProjectActivitiesHandler(projects, client),
+        },
+        {
+          provide: PROJECT_REPOSITORY,
+          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          useFactory: async (
+            connection: DatabaseConnection,
+            uow: UnitOfWork,
+          ) => {
+            const repository = new MongoProjectRepository(connection, uow);
+            await repository.ensureIndexes();
+            return repository;
+          },
+        },
+        {
+          provide: TASK_REPOSITORY,
+          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          useFactory: async (
+            connection: DatabaseConnection,
+            uow: UnitOfWork,
+          ) => {
+            const repository = new MongoTaskRepository(connection, uow);
+            await repository.ensureIndexes();
+            return repository;
+          },
+        },
+        {
+          provide: RESOURCE_CLOCK,
+          useValue: { now: () => new Date().toISOString() },
+        },
+        { provide: RESOURCE_IDS, useValue: { next: () => randomUUID() } },
+        {
+          provide: ApplyApprovalDecisionHandler,
+          inject: [
+            PROJECT_REPOSITORY,
+            TASK_REPOSITORY,
+            RESOURCE_CLOCK,
+            EventBus,
+            TimeTrackingRepository,
+            TimeTrackingClock,
+          ],
+          useFactory: (
+            projects: ProjectRepository,
+            tasks: TaskRepository,
+            resourceClock: ResourceClock,
+            eventBus: EventBus,
+            timeTracking: TimeTrackingRepository,
+            timeTrackingClock: TimeTrackingClock,
+          ) =>
+            new ApplyApprovalDecisionHandler(
+              projects,
+              tasks,
+              resourceClock,
+              {
+                publish: (data) =>
+                  eventBus.publish(new TaskCompletedEvent(data)),
+              },
+              timeTracking,
+              timeTrackingClock,
+            ),
+        },
+        {
+          provide: ResetLegacyPendingApprovalsMigration,
+          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          useFactory: (connection: DatabaseConnection, uow: UnitOfWork) =>
+            new ResetLegacyPendingApprovalsMigration(connection, uow),
+        },
+        ...ResourceCqrsHandlers,
+      ],
+    };
+  }
+}

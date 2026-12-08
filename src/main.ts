@@ -1,10 +1,13 @@
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { Transport, type MicroserviceOptions } from '@nestjs/microservices';
+import { startRabbitMQ } from '@lib-infrastructure/rabbitmq';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { abortOnError: false });
+  const app = await NestFactory.create(AppModule.forRoot(), {
+    abortOnError: false,
+  });
   app.enableShutdownHooks();
   try {
     const config = app.get(ConfigService);
@@ -16,6 +19,7 @@ async function bootstrap() {
       },
     });
     await app.init();
+    await startRabbitMQ(app);
     await app.startAllMicroservices();
   } catch (error) {
     await app.close();

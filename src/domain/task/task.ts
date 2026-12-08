@@ -16,6 +16,9 @@ export interface Task {
   estimateMinutes?: number;
   labels: string[];
   createdBy: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNote?: string;
   idempotencyKey?: string;
   createdAt: string;
   updatedAt: string;

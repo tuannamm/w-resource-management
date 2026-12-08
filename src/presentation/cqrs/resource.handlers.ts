@@ -1,7 +1,10 @@
 import { Inject } from '@nestjs/common';
 import { CommandHandler, EventBus, QueryHandler } from '@nestjs/cqrs';
 import { UnitOfWork } from '@lib-infrastructure/database';
-import { TaskCompletedEvent } from '../../infrastructure/events/task-completed.event';
+import {
+  ProjectManagerChangedEvent,
+  TaskReviewRequestedEvent,
+} from '../../infrastructure/events';
 import {
   AddProjectMemberHandler,
   RemoveProjectMemberHandler,
@@ -135,8 +138,12 @@ export class NestSetProjectManagerHandler extends SetProjectManagerHandler {
   constructor(
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
+    eventBus: EventBus,
   ) {
-    super(projects, clock);
+    super(projects, clock, uow, {
+      publish: (data) => eventBus.publish(new ProjectManagerChangedEvent(data)),
+    });
   }
 }
 @QueryHandler(ListMembersQuery)
@@ -222,7 +229,7 @@ export class NestChangeTaskStatusHandler extends ChangeTaskStatusHandler {
     eventBus: EventBus,
   ) {
     super(projects, tasks, clock, uow, {
-      publish: (data) => eventBus.publish(new TaskCompletedEvent(data)),
+      publish: (data) => eventBus.publish(new TaskReviewRequestedEvent(data)),
     });
   }
 }
