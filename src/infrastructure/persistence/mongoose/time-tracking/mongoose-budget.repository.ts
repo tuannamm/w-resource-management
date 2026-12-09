@@ -1,5 +1,10 @@
 import type { UnitOfWork } from '@lib-infrastructure/database';
-import { Schema, type ClientSession, type Connection, type Model } from 'mongoose';
+import {
+  Schema,
+  type ClientSession,
+  type Connection,
+  type Model,
+} from 'mongoose';
 import {
   BudgetRepository,
   type ReserveOutcome,
@@ -117,10 +122,14 @@ export class MongooseBudgetRepository extends BudgetRepository {
   ) {
     const { requestId, ...rest } = reservation;
     await this.model
-      .replaceOne({ _id: requestId }, { _id: requestId, ...rest }, {
-        upsert: true,
-        session,
-      })
+      .replaceOne(
+        { _id: requestId },
+        { _id: requestId, ...rest },
+        {
+          upsert: true,
+          session,
+        },
+      )
       .exec();
   }
   async reserve(reservation: BudgetReservation): Promise<ReserveOutcome> {
@@ -163,6 +172,13 @@ export class MongooseBudgetRepository extends BudgetRepository {
     await this.syncView(reservation.projectId, session);
     return { ok: true, reservation: { ...reservation, status: 'held' } };
   }
+  async recordGuard(reservation: BudgetReservation): Promise<void> {
+    const session = this.requireSession();
+    await this.upsertReservation(
+      { ...reservation, minutes: 0, status: 'guarded' },
+      session,
+    );
+  }
   private async settle(
     requestId: string,
     to: 'committed' | 'released',
@@ -170,13 +186,17 @@ export class MongooseBudgetRepository extends BudgetRepository {
     const session = this.requireSession();
     const row = await this.model
       .findOneAndUpdate(
-        { _id: requestId, status: 'held' },
+        {
+          _id: requestId,
+          status: to === 'released' ? { $in: ['held', 'guarded'] } : 'held',
+        },
         { $set: { status: to } },
         { returnDocument: 'before', session },
       )
       .lean()
       .exec();
     if (!row) return null;
+    if (row.status === 'guarded') return reservationOf({ ...row, status: to });
     await this.projects().updateOne(
       { _id: row.projectId } as never,
       {
@@ -204,7 +224,23 @@ export class MongooseBudgetRepository extends BudgetRepository {
     );
     await this.projects().updateOne(
       { _id: reservation.projectId } as never,
-      { $inc: { consumedMinutes: reservation.minutes } },
+      [
+        {
+          $set: {
+            consumedMinutes: {
+              $max: [
+                0,
+                {
+                  $add: [
+                    { $ifNull: ['$consumedMinutes', 0] },
+                    reservation.minutes,
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      ],
       { session },
     );
     await this.syncView(reservation.projectId, session);
@@ -219,7 +255,10 @@ export class MongooseBudgetRepository extends BudgetRepository {
   }
   async expiredHeld(now: Date, limit: number, skip = 0) {
     const rows = await this.model
-      .find({ status: 'held', expiresAt: { $lt: now } }, { _id: 1 })
+      .find(
+        { status: { $in: ['held', 'guarded'] }, expiresAt: { $lt: now } },
+        { _id: 1 },
+      )
       .sort({ expiresAt: 1, _id: 1 })
       .skip(skip)
       .limit(limit)

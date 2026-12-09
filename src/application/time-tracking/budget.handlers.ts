@@ -16,9 +16,7 @@ import { sheetMinutes } from './review-command.handlers';
 import { ReserveBudgetCommand } from './time-tracking.commands';
 
 export type ReserveBudgetReason =
-  | 'BUDGET_EXCEEDED'
-  | 'TIMESHEET_NOT_SUBMITTED'
-  | 'NOT_FOUND';
+  'BUDGET_EXCEEDED' | 'TIMESHEET_NOT_SUBMITTED' | 'NOT_FOUND';
 
 export interface ReserveBudgetDetails {
   projectId: string;
@@ -118,6 +116,10 @@ export class ReserveBudgetHandler {
       createdAt: now,
       expiresAt: new Date(now.getTime() + this.ttlMs),
     };
+    if (minutes <= 0) {
+      await this.budget.recordGuard(reservation);
+      return { allowed: true };
+    }
     const outcome = await this.budget.reserve(reservation);
     if (outcome.ok) return { allowed: true };
     const impact = budgetImpact(outcome.snapshot, sheet.id, minutes);
@@ -137,9 +139,9 @@ export class ReserveBudgetHandler {
 }
 
 /**
- * Cleanup job body: checks authoritative approval status for holds past TTL
- * before settling (approved -> commit, rejected/not_found -> release,
- * pending/unavailable -> keep).
+ * Cleanup job body: checks authoritative approval status for holds and guards
+ * past TTL. Approved positive holds commit; rejected/not_found records release.
+ * Pending/unavailable records stay, and approved guards await the decision event.
  */
 export class ReleaseExpiredReservationsHandler {
   constructor(
@@ -179,10 +181,15 @@ export class ReleaseExpiredReservationsHandler {
         }
         if (status === 'approved') {
           const committed = await this.uow.run(async () => {
+            // A nonpositive round must apply its signed delta with entry approvals.
+            // Keep its guard until that decision event arrives.
+            if ((await this.budget.reservation(id))?.status === 'guarded')
+              return 'kept';
             const reservation = await this.budget.commit(id);
-            return Boolean(reservation);
+            return reservation ? 'committed' : 'gone';
           });
-          if (committed) settled++;
+          if (committed === 'committed') settled++;
+          if (committed === 'kept') keptInBatch++;
           continue;
         }
         const released = await this.uow.run(async () => {

@@ -1,6 +1,14 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
 import {
+  IsBoolean,
+  IsIn,
+  IsString,
+  Matches,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import {
+  OptionalField,
   IsUuidV4,
   RequireAtLeastOne,
 } from '@lib-infrastructure/gateway-rpc/worker';
@@ -78,13 +86,7 @@ export class RemoveMemberInput extends RemoveMemberDto {
   @IsUuidV4() userId: string;
 }
 export class CreateTimeEntryInput extends CreateTimeEntryDto {}
-@RequireAtLeastOne(
-  'taskId',
-  'workDate',
-  'durationMinutes',
-  'note',
-  'billable',
-)
+@RequireAtLeastOne('taskId', 'workDate', 'durationMinutes', 'note', 'billable')
 export class UpdateTimeEntryInput extends UpdateTimeEntryDto {
   @IsUuidV4() entryId: string;
 }
@@ -99,6 +101,7 @@ export class GetProjectWeekInput extends WeekStartDto {
   @IsUuidV4() projectId: string;
 }
 export class SubmitTimesheetInput extends WeekStartDto {
+  @OptionalField() @IsBoolean() includeApproved?: boolean;
   @IsUuidV4() projectId: string;
 }
 export class ListProjectTimesheetsInput extends ListTimesheetsDto {
@@ -111,13 +114,7 @@ export class GetBudgetImpactInput extends GetTimesheetInput {}
 export class ReviewAddEntryInput extends ReviewEntryDto {
   @IsUuidV4() timesheetId: string;
 }
-@RequireAtLeastOne(
-  'taskId',
-  'workDate',
-  'durationMinutes',
-  'note',
-  'billable',
-)
+@RequireAtLeastOne('taskId', 'workDate', 'durationMinutes', 'note', 'billable')
 export class ReviewUpdateEntryInput extends UpdateTimeEntryDto {
   @IsUuidV4() timesheetId: string;
   @IsUuidV4() entryId: string;
@@ -135,7 +132,8 @@ export class ReserveBudgetSubjectDto {
   @IsUuidV4() id: string;
 }
 export class ReserveBudgetInput {
-  @ValidateNested() @Type(() => ReserveBudgetSubjectDto)
+  @ValidateNested()
+  @Type(() => ReserveBudgetSubjectDto)
   subject: ReserveBudgetSubjectDto;
   @IsString() @MaxLength(200) @Matches(/\S/) deciderId: string;
 }

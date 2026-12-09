@@ -2,7 +2,6 @@ import { paginate, type UnitOfWork } from '@lib-infrastructure/database';
 import { Schema, type Connection, type Model } from 'mongoose';
 import {
   fail,
-  type EntryAdjustment,
   type TimeEntry,
   type Timesheet,
 } from '../../../../domain/time-tracking/time-tracking';
@@ -37,7 +36,23 @@ const entrySchema = new Schema<EntryRow>(
     idempotencyKey: String,
     createdAt: Date,
     updatedAt: Date,
-    adjustments: { type: [Schema.Types.Mixed], default: undefined },
+    approval: {
+      type: new Schema(
+        { approvedAt: Date, approvedBy: String, approvedMinutes: Number },
+        { _id: false },
+      ),
+      default: null,
+    },
+    original: {
+      type: new Schema(
+        { durationMinutes: Number, taskId: String, workDate: String },
+        { _id: false },
+      ),
+      default: null,
+    },
+    addedBySm: { type: Boolean, default: false },
+    editedBySm: { type: Boolean, default: false },
+    pendingChange: { type: Boolean, default: false },
     deletedAt: Date,
     deletedBy: String,
     version: Number,
@@ -62,6 +77,9 @@ const sheetSchema = new Schema<SheetRow>(
     projectId: { type: String, required: true },
     weekStart: { type: String, required: true },
     status: String,
+    round: { type: Number, default: 0 },
+    includeApproved: { type: Boolean, default: false },
+    roundEntryIds: { type: [String], default: undefined },
     submittedBy: String,
     submittedAt: Date,
     reviewedBy: String,
@@ -236,16 +254,11 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       throw error;
     }
   }
-  async updateEntry(
-    entry: TimeEntry,
-    expectedVersion?: number,
-    appendAdjustment?: EntryAdjustment,
-  ) {
-    const { id, adjustments, ...rest } = entry;
+  async updateEntry(entry: TimeEntry, expectedVersion?: number) {
+    const { id, ...rest } = entry;
     const session = this.session() ?? undefined;
     const filter: Record<string, unknown> = {
       _id: id,
-      deletedAt: null,
       ...entryVersionFilter(expectedVersion),
     };
     const setFields: Record<string, unknown> = { ...rest };
@@ -260,16 +273,8 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
     }
     if (entry.deletedAt === undefined) delete setFields.deletedAt;
     if (entry.deletedBy === undefined) delete setFields.deletedBy;
-    if (
-      expectedVersion === undefined &&
-      !appendAdjustment &&
-      adjustments !== undefined
-    ) {
-      setFields.adjustments = adjustments;
-    }
     const update: Record<string, unknown> = { $set: setFields };
     if (Object.keys(unsetFields).length > 0) update.$unset = unsetFields;
-    if (appendAdjustment) update.$push = { adjustments: appendAdjustment };
     const result = await this.entryModel
       .updateOne(filter, update, { session })
       .exec();
@@ -288,10 +293,9 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   async deleteEntry(id: string, userId: string, expectedVersion?: number) {
     const session = this.session() ?? undefined;
     const unadjustedGuard = {
-      $or: [
-        { adjustments: { $exists: false } },
-        { adjustments: { $size: 0 } },
-      ],
+      approval: null,
+      addedBySm: { $ne: true },
+      editedBySm: { $ne: true },
     };
     const versionGuard = entryVersionFilter(expectedVersion);
     const filter: Record<string, unknown> = {
@@ -302,9 +306,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
         ? { $and: [unadjustedGuard, versionGuard] }
         : unadjustedGuard),
     };
-    const result = await this.entryModel
-      .deleteOne(filter, { session })
-      .exec();
+    const result = await this.entryModel.deleteOne(filter, { session }).exec();
     if (!result.deletedCount) {
       if (expectedVersion !== undefined) {
         const live = await this.entryModel
@@ -326,7 +328,11 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
     const session = this.session() ?? undefined;
     const updated = await this.sheetModel
       .updateOne(
-        { projectId, weekStart, status: { $in: ['draft', 'rejected'] } },
+        {
+          projectId,
+          weekStart,
+          status: { $in: ['draft', 'rejected', 'approved'] },
+        },
         { $inc: { editSeq: 1 } },
         { session },
       )
@@ -334,8 +340,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
     if (updated.matchedCount === 1) return;
     const existing = await this.sheetForWeek(projectId, weekStart);
     if (existing) {
-      if (existing.status === 'submitted' || existing.status === 'approved')
-        fail('TIMESHEET_LOCKED');
+      if (existing.status === 'submitted') fail('TIMESHEET_LOCKED');
       throw createWeekGuardConflictError();
     }
     try {

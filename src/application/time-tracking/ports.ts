@@ -1,7 +1,6 @@
 import type {
   BudgetReservation,
   BudgetSnapshot,
-  EntryAdjustment,
   ProjectFacts,
   TimeEntry,
   Timesheet,
@@ -58,13 +57,11 @@ export abstract class TimeTrackingRepository {
   abstract createEntry(entry: TimeEntry): Promise<TimeEntry>;
   /**
    * Updates the entry by id; when `expectedVersion` is provided, rejects stale
-   * writes and preserves concurrent adjustments (appending `appendAdjustment`
-   * atomically when supplied). Also used to soft-delete (deletedAt set).
+   * writes. Also used to soft-delete and settle approved deletions.
    */
   abstract updateEntry(
     entry: TimeEntry,
     expectedVersion?: number,
-    appendAdjustment?: EntryAdjustment,
   ): Promise<void>;
   abstract deleteEntry(
     id: string,
@@ -74,7 +71,7 @@ export abstract class TimeTrackingRepository {
   /**
    * Conditional write inside the member mutation transaction on the
    * `(projectId, weekStart)` timesheet guard document (inserting a `draft`
-   * guard if absent), failing with `TIMESHEET_LOCKED` if `submitted`/`approved`.
+   * guard if absent), failing with `TIMESHEET_LOCKED` if `submitted`.
    */
   abstract lockWeekForMemberWrite(
     projectId: string,
@@ -126,21 +123,20 @@ export abstract class BudgetRepository {
    * budget (always when the project has none). Idempotent per request id: a
    * held or committed reservation is returned as is. Needs a transaction.
    */
-  abstract reserve(
-    reservation: BudgetReservation,
-  ): Promise<ReserveOutcome>;
+  abstract reserve(reservation: BudgetReservation): Promise<ReserveOutcome>;
+  /** Persists an expiring zero-minute guard without changing budget counters. */
+  abstract recordGuard(reservation: BudgetReservation): Promise<void>;
   /** held -> committed, reserved -= m and consumed += m. Needs a transaction. */
   abstract commit(requestId: string): Promise<BudgetReservation | null>;
-  /** held -> released, reserved -= m. Needs a transaction. */
+  /** held/guarded -> released; only held minutes are returned. Needs a transaction. */
   abstract release(requestId: string): Promise<BudgetReservation | null>;
   /**
    * Fallback for an approval that arrives without a held reservation (check
    * not configured, or the hold expired): records the hours as consumed.
    */
   abstract commitWithoutHold(reservation: BudgetReservation): Promise<void>;
-  abstract heldForTimesheet(
-    timesheetId: string,
-  ): Promise<BudgetReservation[]>;
+  abstract heldForTimesheet(timesheetId: string): Promise<BudgetReservation[]>;
+  /** Expired held reservations and zero-minute guards, for status reconciliation. */
   abstract expiredHeld(
     now: Date,
     limit: number,
@@ -149,10 +145,7 @@ export abstract class BudgetRepository {
 }
 
 export type ApprovalRequestStatus =
-  | 'pending'
-  | 'approved'
-  | 'rejected'
-  | 'not_found';
+  'pending' | 'approved' | 'rejected' | 'not_found';
 
 export abstract class ApprovalRequestStatusPort {
   abstract status(requestId: string): Promise<ApprovalRequestStatus>;

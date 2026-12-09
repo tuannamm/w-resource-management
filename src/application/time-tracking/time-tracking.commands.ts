@@ -26,6 +26,7 @@ export class SubmitTimesheetCommand {
     readonly actor: Actor,
     readonly projectId: string,
     readonly weekStart: string,
+    readonly includeApproved: boolean = false,
   ) {}
 }
 /** An SM adds an entry (owned by the SM) while reviewing a submitted timesheet. */

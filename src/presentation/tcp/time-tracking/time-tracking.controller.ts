@@ -115,7 +115,12 @@ export class TimeTrackingController {
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.commands.execute(
-      new SubmitTimesheetCommand(actor, input.projectId, input.weekStart),
+      new SubmitTimesheetCommand(
+        actor,
+        input.projectId,
+        input.weekStart,
+        input.includeApproved,
+      ),
     );
   }
   @MessagePattern('resource.timesheets.listByProject')
@@ -138,7 +143,9 @@ export class TimeTrackingController {
     @Payload() input: GetTimesheetInput,
     @CurrentActor() actor: GatewayActor,
   ) {
-    return this.queries.execute(new GetTimesheetQuery(actor, input.timesheetId));
+    return this.queries.execute(
+      new GetTimesheetQuery(actor, input.timesheetId),
+    );
   }
   @MessagePattern('resource.timesheets.budgetImpact')
   budgetImpact(

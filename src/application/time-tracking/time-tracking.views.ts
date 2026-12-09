@@ -1,5 +1,6 @@
 import {
   addDays,
+  belongsToRound,
   summarize,
   type BudgetImpact,
   type TimeEntry,
@@ -16,12 +17,22 @@ export function entryView(entry: TimeEntry) {
     durationMinutes: entry.durationMinutes,
     ...(entry.note !== undefined ? { note: entry.note } : {}),
     billable: entry.billable,
+    approval: entry.approval
+      ? {
+          ...entry.approval,
+          approvedAt: entry.approval.approvedAt.toISOString(),
+        }
+      : null,
+    original: entry.original ?? null,
+    addedBySm: entry.addedBySm ?? false,
+    editedBySm: entry.editedBySm ?? false,
+    pendingChange: entry.pendingChange ?? false,
     createdAt: entry.createdAt.toISOString(),
     updatedAt: entry.updatedAt.toISOString(),
   };
 }
-/** Review detail: also shows who changed the row and what it held before. */
-export function auditEntryView(entry: TimeEntry) {
+/** Review detail includes any soft deletion. */
+export function reviewEntryView(entry: TimeEntry) {
   return {
     ...entryView(entry),
     ...(entry.deletedAt
@@ -30,12 +41,6 @@ export function auditEntryView(entry: TimeEntry) {
           ...(entry.deletedBy ? { deletedBy: entry.deletedBy } : {}),
         }
       : {}),
-    adjustments: (entry.adjustments ?? []).map((adjustment) => ({
-      by: adjustment.by,
-      at: adjustment.at.toISOString(),
-      kind: adjustment.kind,
-      ...(adjustment.before ? { before: adjustment.before } : {}),
-    })),
   };
 }
 export function budgetImpactView(impact: BudgetImpact) {
@@ -48,12 +53,16 @@ export async function timesheetView(
   weekStart: string,
   withEntries: boolean,
 ) {
-  const entries = await repository.entries({
+  const allEntries = await repository.entries({
     projectId,
     from: weekStart,
     to: addDays(weekStart, 6),
     includeDeleted: withEntries,
   });
+  const entries =
+    sheet?.status === 'submitted'
+      ? allEntries.filter((entry) => belongsToRound(entry, sheet))
+      : allEntries;
   const live = entries.filter((entry) => !entry.deletedAt);
   const visible =
     sheet && !(sheet.status === 'draft' && sheet.version === 0) ? sheet : null;
@@ -63,6 +72,9 @@ export async function timesheetView(
     weekStart,
     weekEnd: addDays(weekStart, 6),
     status: visible?.status ?? 'draft',
+    round: visible?.round ?? 0,
+    includeApproved: visible?.includeApproved ?? false,
+    currentApprovalRequestId: visible?.currentApprovalRequestId ?? null,
     ...(visible?.submittedBy ? { submittedBy: visible.submittedBy } : {}),
     ...(visible?.submittedAt
       ? { submittedAt: visible.submittedAt.toISOString() }
@@ -75,7 +87,7 @@ export async function timesheetView(
       ? { reviewNote: visible.reviewNote }
       : {}),
     ...summarize(weekStart, live),
-    ...(withEntries ? { entries: entries.map(auditEntryView) } : {}),
+    ...(withEntries ? { entries: entries.map(reviewEntryView) } : {}),
     version: visible?.version ?? 0,
   };
 }

@@ -14,21 +14,16 @@ export interface ProjectFacts extends ProjectAccess {
   /** Absent = no budget (unlimited). Immutable once the project exists. */
   budgetMinutes?: number;
 }
-/** Values an SM review edit replaces or removes; kept for the audit trail. */
-export interface EntrySnapshot {
-  userId: string;
+/** Last member values, frozen at first SM edit or approval. */
+export interface EntryOriginal {
   taskId: string;
   workDate: string;
   durationMinutes: number;
-  note?: string;
-  billable: boolean;
 }
-export interface EntryAdjustment {
-  by: string;
-  at: Date;
-  kind: 'created' | 'updated' | 'deleted';
-  /** Previous values; absent for `created`. */
-  before?: EntrySnapshot;
+export interface EntryApproval {
+  approvedAt: Date;
+  approvedBy: string;
+  approvedMinutes: number;
 }
 export interface TimeEntry {
   id: string;
@@ -44,8 +39,12 @@ export interface TimeEntry {
   idempotencyKey?: string;
   createdAt: Date;
   updatedAt: Date;
-  adjustments?: EntryAdjustment[];
-  /** Set when an SM removed the entry during review; the row stays for the audit trail. */
+  approval?: EntryApproval | null;
+  original?: EntryOriginal | null;
+  addedBySm?: boolean;
+  editedBySm?: boolean;
+  pendingChange?: boolean;
+  /** Set when an SM removed the entry during review; retained for pending refunds. */
   deletedAt?: Date;
   deletedBy?: string;
   version?: number;
@@ -55,6 +54,9 @@ export interface Timesheet {
   projectId: string;
   weekStart: string;
   status: TimesheetStatus;
+  round?: number;
+  includeApproved?: boolean;
+  roundEntryIds?: string[];
   /** The project manager who submitted it. */
   submittedBy?: string;
   submittedAt?: Date;
@@ -71,7 +73,7 @@ export interface Timesheet {
   updatedAt: Date;
   version: number;
 }
-export type ReservationStatus = 'held' | 'committed' | 'released';
+export type ReservationStatus = 'guarded' | 'held' | 'committed' | 'released';
 export interface BudgetReservation {
   requestId: string;
   projectId: string;
@@ -90,18 +92,39 @@ export interface BudgetSnapshot {
 export interface BudgetImpact extends BudgetSnapshot {
   timesheetId: string;
   requestedMinutes: number;
+  deltaMinutes: number;
+  unapprovedMinutes: number;
+  approvedMinutes: number;
+  currentApprovedMinutes: number;
+  approvedDeltaMinutes: number;
   /** Minutes still free once approved hours and held reservations are counted; null without budget. */
   remainingMinutes: number | null;
   shortfallMinutes: number;
   exceedsBudget: boolean;
 }
 /** Reviewer-added rows are owned by the SM and only SMs may touch them. */
-export function isReviewerAdded(entry: Pick<TimeEntry, 'adjustments'>): boolean {
-  return entry.adjustments?.[0]?.kind === 'created';
+export function isReviewerAdded(entry: Pick<TimeEntry, 'addedBySm'>): boolean {
+  return entry.addedBySm === true;
 }
 /** Any entry added or adjusted by a senior manager can only be changed or deleted by an SM. */
-export function isReviewedBySm(entry: Pick<TimeEntry, 'adjustments'>): boolean {
-  return (entry.adjustments?.length ?? 0) > 0;
+export function isReviewedBySm(
+  entry: Pick<TimeEntry, 'approval' | 'addedBySm' | 'editedBySm'>,
+): boolean {
+  return Boolean(entry.approval || entry.addedBySm || entry.editedBySm);
+}
+export function belongsToRound(entry: TimeEntry, sheet: Timesheet): boolean {
+  return sheet.roundEntryIds
+    ? sheet.roundEntryIds.includes(entry.id)
+    : !entry.approval || Boolean(sheet.includeApproved || entry.pendingChange);
+}
+export function eligibleForRound(
+  entry: TimeEntry,
+  includeApproved: boolean,
+): boolean {
+  return (
+    (!entry.deletedAt || Boolean(entry.approval && entry.pendingChange)) &&
+    (!entry.approval || includeApproved || Boolean(entry.pendingChange))
+  );
 }
 export function sumMinutes(
   entries: readonly Pick<TimeEntry, 'durationMinutes'>[],
@@ -115,7 +138,7 @@ const ERROR_MESSAGES = {
   PROJECT_ARCHIVED: 'Archived projects cannot accept time entry changes',
   INVALID_TRANSITION: 'This timesheet status transition is not allowed',
   DAILY_LIMIT_EXCEEDED: 'Total time for this day cannot exceed 1440 minutes',
-  TIMESHEET_LOCKED: 'Timesheet of this week is submitted or approved',
+  TIMESHEET_LOCKED: 'Timesheet of this week is submitted',
   CONCURRENT_UPDATE:
     'Timesheet was changed by another request; reload and try again',
   VALIDATION_ERROR: 'Date range must be ordered and include at most 31 days',
@@ -130,12 +153,13 @@ const ERROR_MESSAGES = {
   TIMESHEET_NOT_SUBMITTED: 'Timesheet is not waiting for review',
   TIMESHEET_EMPTY: 'Timesheet has no time entries to submit',
   BUDGET_RESERVED: 'Timesheet budget is already reserved for approval',
+  ENTRY_OUTSIDE_ROUND: 'Approved entry is not included in this review round',
   NOT_PROJECT_MANAGER: 'Only the project manager can submit a timesheet',
   REVIEWER_IS_PARTICIPANT:
     'A project participant cannot review its own timesheet',
   REVIEWER_ENTRY: 'This entry was added by the reviewer',
   ENTRY_REVIEWED_BY_SM:
-    'This entry was added or adjusted by a senior manager and can only be edited during review',
+    'This entry was approved, added or edited by a senior manager and can only be edited during review',
 } as const;
 export function fail(code: keyof typeof ERROR_MESSAGES): never {
   throw new DomainError(
@@ -196,14 +220,14 @@ export function canReviewTimesheet(actor: Actor): boolean {
   return actor.permissions.has('approvals:decide');
 }
 export function requireUnlocked(status?: TimesheetStatus): void {
-  if (status === 'submitted' || status === 'approved') fail('TIMESHEET_LOCKED');
+  if (status === 'submitted') fail('TIMESHEET_LOCKED');
 }
 export function transition(from: TimesheetStatus, to: TimesheetStatus): void {
   const allowed: Record<TimesheetStatus, TimesheetStatus[]> = {
     draft: ['submitted'],
     submitted: ['approved', 'rejected'],
     rejected: ['submitted'],
-    approved: [],
+    approved: ['submitted'],
   };
   if (!allowed[from].includes(to)) fail('INVALID_TRANSITION');
 }
@@ -225,20 +249,31 @@ export function summarize(
     ),
   };
 }
-export function snapshotOf(entry: TimeEntry): EntrySnapshot {
+export function snapshotOf(
+  entry: Pick<TimeEntry, 'taskId' | 'workDate' | 'durationMinutes'>,
+): EntryOriginal {
   return {
-    userId: entry.userId,
     taskId: entry.taskId,
     workDate: entry.workDate,
     durationMinutes: entry.durationMinutes,
-    ...(entry.note !== undefined ? { note: entry.note } : {}),
-    billable: entry.billable,
   };
 }
 export function budgetImpact(
   snapshot: BudgetSnapshot,
   timesheetId: string,
   requestedMinutes: number,
+  breakdown: Pick<
+    BudgetImpact,
+    | 'unapprovedMinutes'
+    | 'approvedMinutes'
+    | 'currentApprovedMinutes'
+    | 'approvedDeltaMinutes'
+  > = {
+    unapprovedMinutes: requestedMinutes,
+    approvedMinutes: 0,
+    currentApprovedMinutes: 0,
+    approvedDeltaMinutes: 0,
+  },
 ): BudgetImpact {
   const { budgetMinutes } = snapshot;
   const used = snapshot.consumedMinutes + snapshot.reservedMinutes;
@@ -250,6 +285,8 @@ export function budgetImpact(
     ...snapshot,
     timesheetId,
     requestedMinutes,
+    deltaMinutes: requestedMinutes,
+    ...breakdown,
     remainingMinutes:
       budgetMinutes === null ? null : Math.max(0, budgetMinutes - used),
     shortfallMinutes,

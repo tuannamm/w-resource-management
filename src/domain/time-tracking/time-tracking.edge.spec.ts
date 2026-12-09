@@ -133,33 +133,10 @@ describe('time-tracking edge cases (BT4)', () => {
   });
 
   describe('isReviewerAdded', () => {
-    const at = new Date();
-    it('is true when the first adjustment is a creation', () => {
-      expect(
-        isReviewerAdded({ adjustments: [{ by: 'sm', at, kind: 'created' }] }),
-      ).toBe(true);
-    });
-    it('is false when there are no adjustments', () => {
-      expect(isReviewerAdded({ adjustments: [] })).toBe(false);
-    });
-    it('is false when the first adjustment is an update or a delete', () => {
-      expect(
-        isReviewerAdded({ adjustments: [{ by: 'sm', at, kind: 'updated' }] }),
-      ).toBe(false);
-      expect(
-        isReviewerAdded({ adjustments: [{ by: 'sm', at, kind: 'deleted' }] }),
-      ).toBe(false);
-    });
-    it('ignores a later creation when the first adjustment is not a creation', () => {
-      // Only adjustments[0] is inspected, so a creation at index 1 is missed.
-      expect(
-        isReviewerAdded({
-          adjustments: [
-            { by: 'sm', at, kind: 'updated' },
-            { by: 'sm', at, kind: 'created' },
-          ],
-        }),
-      ).toBe(false);
+    it('reads the explicit SM ownership flag', () => {
+      expect(isReviewerAdded({ addedBySm: true })).toBe(true);
+      expect(isReviewerAdded({ addedBySm: false })).toBe(false);
+      expect(isReviewerAdded({})).toBe(false);
     });
   });
 
@@ -182,7 +159,11 @@ describe('time-tracking edge cases (BT4)', () => {
     });
     it('flags a request that lands exactly on the budget', () => {
       // used 200 + 100 = 300; 300 + 150 = 450 = budget, no shortfall.
-      const used = snapshot({ consumedMinutes: 200, reservedMinutes: 100, budgetMinutes: 450 });
+      const used = snapshot({
+        consumedMinutes: 200,
+        reservedMinutes: 100,
+        budgetMinutes: 450,
+      });
       expect(budgetImpact(used, 't', 150)).toMatchObject({
         remainingMinutes: 150,
         shortfallMinutes: 0,
@@ -190,7 +171,11 @@ describe('time-tracking edge cases (BT4)', () => {
       });
     });
     it('flags a request 15 minutes over the budget', () => {
-      const used = snapshot({ consumedMinutes: 200, reservedMinutes: 100, budgetMinutes: 450 });
+      const used = snapshot({
+        consumedMinutes: 200,
+        reservedMinutes: 100,
+        budgetMinutes: 450,
+      });
       expect(budgetImpact(used, 't', 165)).toMatchObject({
         shortfallMinutes: 15,
         exceedsBudget: true,
@@ -207,13 +192,13 @@ describe('time-tracking edge cases (BT4)', () => {
       });
     });
     it('treats a zero budget as fully consumed by any request', () => {
-      expect(budgetImpact(snapshot({ budgetMinutes: 0 }), 't', 15)).toMatchObject(
-        {
-          remainingMinutes: 0,
-          shortfallMinutes: 15,
-          exceedsBudget: true,
-        },
-      );
+      expect(
+        budgetImpact(snapshot({ budgetMinutes: 0 }), 't', 15),
+      ).toMatchObject({
+        remainingMinutes: 0,
+        shortfallMinutes: 15,
+        exceedsBudget: true,
+      });
     });
   });
 });

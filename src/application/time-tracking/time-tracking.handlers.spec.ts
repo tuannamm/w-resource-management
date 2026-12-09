@@ -67,7 +67,9 @@ const log = (minutes = 60, date = WEEK, actor = owner) =>
 const submit = () =>
   handlers.submit.execute(new SubmitTimesheetCommand(pm, 'project', WEEK));
 const request = (requestId: string, timesheetId: string) =>
-  handlers.reserve.execute(new ReserveBudgetCommand(requestId, timesheetId, 'sm'));
+  handlers.reserve.execute(
+    new ReserveBudgetCommand(requestId, timesheetId, 'sm'),
+  );
 
 describe('member entries (BT-D2)', () => {
   it('creates defaults and returns the same entry on retry even after the week locks', async () => {
@@ -103,7 +105,9 @@ describe('member entries (BT-D2)', () => {
       ),
     ).rejects.toMatchObject({ code: 'TASK_REQUIRED' });
     facts.validTask = false;
-    await expect(log()).rejects.toMatchObject({ code: 'TASK_PROJECT_MISMATCH' });
+    await expect(log()).rejects.toMatchObject({
+      code: 'TASK_PROJECT_MISMATCH',
+    });
     facts.validTask = true;
     const entry = await log();
     facts.validTask = false;
@@ -158,16 +162,11 @@ describe('member entries (BT-D2)', () => {
       handlers.delete.execute(new DeleteTimeEntryCommand(pm, entry.id)),
     ).rejects.toMatchObject({ code: 'TIME_ENTRY_NOT_FOUND' });
   });
-  it.each(['submitted', 'approved'] as const)(
+  it.each(['submitted'] as const)(
     'blocks create/update/delete in a %s week',
-    async (status) => {
+    async () => {
       const entry = await log();
-      const sheet = await submit();
-      if (status === 'approved')
-        repo.sheetRows.set(sheet.id!, {
-          ...repo.sheetRows.get(sheet.id!)!,
-          status,
-        });
+      await submit();
       const locked = { code: 'TIMESHEET_LOCKED' };
       await expect(log(15)).rejects.toMatchObject(locked);
       await expect(
@@ -202,7 +201,9 @@ describe('member entries (BT-D2)', () => {
     const unadjusted = await log(30);
     const adjustedMember = await log(45);
     const adjustedPm = await log(60, WEEK, pm);
-    await handlers.delete.execute(new DeleteTimeEntryCommand(owner, unadjusted.id));
+    await handlers.delete.execute(
+      new DeleteTimeEntryCommand(owner, unadjusted.id),
+    );
     expect(repo.entryRows.get(unadjusted.id)).toBeUndefined();
 
     const sId = (await submit()).id!;
@@ -216,7 +217,10 @@ describe('member entries (BT-D2)', () => {
         durationMinutes: 75,
       }),
     );
-    repo.sheetRows.set(sId, { ...repo.sheetRows.get(sId)!, status: 'rejected' });
+    repo.sheetRows.set(sId, {
+      ...repo.sheetRows.get(sId)!,
+      status: 'rejected',
+    });
 
     for (const [actor, id] of [
       [owner, adjustedMember.id],
@@ -244,7 +248,10 @@ describe('member entries (BT-D2)', () => {
     expect(revised.entry.durationMinutes).toBe(90);
 
     // SM edits on an approved sheet remain forbidden (TIMESHEET_NOT_SUBMITTED).
-    repo.sheetRows.set(sId, { ...repo.sheetRows.get(sId)!, status: 'approved' });
+    repo.sheetRows.set(sId, {
+      ...repo.sheetRows.get(sId)!,
+      status: 'approved',
+    });
     await expect(
       handlers.reviewUpdate.execute(
         new ReviewUpdateEntryCommand(sm, sId, adjustedMember.id, {
@@ -259,7 +266,9 @@ describe('submit (BT-D3, BT-D4, BT-D9)', () => {
   it('lets only the project manager submit, publishing event data with scope revision', async () => {
     await log();
     await expect(
-      handlers.submit.execute(new SubmitTimesheetCommand(owner, 'project', WEEK)),
+      handlers.submit.execute(
+        new SubmitTimesheetCommand(owner, 'project', WEEK),
+      ),
     ).rejects.toMatchObject({ code: 'NOT_PROJECT_MANAGER' });
     await expect(
       handlers.submit.execute(new SubmitTimesheetCommand(sm, 'project', WEEK)),
@@ -285,7 +294,7 @@ describe('submit (BT-D3, BT-D4, BT-D9)', () => {
       },
     ]);
   });
-  it('refuses an empty week, a repeat submit and an approved week', async () => {
+  it('refuses an empty week and repeat submit, and permits an approved week', async () => {
     await expect(submit()).rejects.toMatchObject({ code: 'TIMESHEET_EMPTY' });
     await log();
     const sheet = await submit();
@@ -294,7 +303,10 @@ describe('submit (BT-D3, BT-D4, BT-D9)', () => {
       ...repo.sheetRows.get(sheet.id!)!,
       status: 'approved',
     });
-    await expect(submit()).rejects.toMatchObject({ code: 'TIMESHEET_LOCKED' });
+    await expect(submit()).resolves.toMatchObject({
+      status: 'submitted',
+      round: 2,
+    });
   });
   it('after a rejection members fix their own entries and the PM resubmits (BT-D4, O2)', async () => {
     const mine = await log();
@@ -324,7 +336,9 @@ describe('submit (BT-D3, BT-D4, BT-D9)', () => {
   it('keeps one timesheet per project and week and a separate one per project', async () => {
     await log();
     const a = await submit();
-    expect([...repo.sheetRows.values()].filter((s) => s.weekStart === WEEK)).toHaveLength(1);
+    expect(
+      [...repo.sheetRows.values()].filter((s) => s.weekStart === WEEK),
+    ).toHaveLength(1);
     expect(a.id).toBeTruthy();
   });
 });
@@ -348,7 +362,8 @@ describe('SM review edits (BT-D8, O3)', () => {
     expect(result.entry).toMatchObject({
       userId: 'sm',
       durationMinutes: 30,
-      adjustments: [{ by: 'sm', kind: 'created' }],
+      addedBySm: true,
+      original: null,
     });
     expect(result.budgetImpact).toMatchObject({
       requestedMinutes: 90,
@@ -371,7 +386,10 @@ describe('SM review edits (BT-D8, O3)', () => {
     await expect(
       add({ userId: 'owner', permissions: perms('approvals:decide') }),
     ).rejects.toMatchObject({ code: 'REVIEWER_IS_PARTICIPANT' });
-    repo.sheetRows.set(sheetId, { ...repo.sheetRows.get(sheetId)!, status: 'rejected' });
+    repo.sheetRows.set(sheetId, {
+      ...repo.sheetRows.get(sheetId)!,
+      status: 'rejected',
+    });
     await expect(add(sm)).rejects.toMatchObject({
       code: 'TIMESHEET_NOT_SUBMITTED',
     });
@@ -407,13 +425,8 @@ describe('SM review edits (BT-D8, O3)', () => {
     expect(result.entry).toMatchObject({
       userId: 'owner',
       durationMinutes: 120,
-      adjustments: [
-        {
-          by: 'sm',
-          kind: 'updated',
-          before: { durationMinutes: 60, taskId: 'task', userId: 'owner' },
-        },
-      ],
+      editedBySm: true,
+      original: { durationMinutes: 60, taskId: 'task', workDate: WEEK },
     });
     expect(result.budgetImpact.requestedMinutes).toBe(120);
     await expect(
@@ -431,12 +444,16 @@ describe('SM review edits (BT-D8, O3)', () => {
     expect(result.budgetImpact.requestedMinutes).toBe(0);
     const detail = (await handlers.get.execute(
       new GetTimesheetQuery(sm, sheetId),
-    )) as { totalMinutes: number; entries: { deletedBy?: string; adjustments: unknown[] }[] };
+    )) as {
+      totalMinutes: number;
+      entries: { deletedBy?: string; original: unknown }[];
+    };
     expect(detail.totalMinutes).toBe(0);
     expect(detail.entries).toHaveLength(1);
     expect(detail.entries[0]).toMatchObject({
       deletedBy: 'sm',
-      adjustments: [{ kind: 'deleted', by: 'sm', before: { durationMinutes: 60 } }],
+      editedBySm: true,
+      original: { durationMinutes: 60 },
     });
     await expect(
       handlers.reviewDelete.execute(
@@ -465,7 +482,10 @@ describe('SM review edits (BT-D8, O3)', () => {
         durationMinutes: 15,
       }),
     );
-    repo.sheetRows.set(sheetId, { ...repo.sheetRows.get(sheetId)!, status: 'rejected' });
+    repo.sheetRows.set(sheetId, {
+      ...repo.sheetRows.get(sheetId)!,
+      status: 'rejected',
+    });
     await expect(
       handlers.update.execute(
         new UpdateTimeEntryCommand(sm, added.entry.id, { note: 'x' }),
@@ -493,7 +513,9 @@ describe('SM review edits (BT-D8, O3)', () => {
       workDate: '2026-11-23',
     });
     await expect(
-      handlers.reviewDelete.execute(new ReviewDeleteEntryCommand(sm, sheetId, 'x')),
+      handlers.reviewDelete.execute(
+        new ReviewDeleteEntryCommand(sm, sheetId, 'x'),
+      ),
     ).rejects.toMatchObject({ code: 'TIME_ENTRY_NOT_FOUND' });
   });
 });
@@ -543,7 +565,10 @@ describe('reserveBudget (BT-D6, BT-D7)', () => {
       allowed: false,
       reason: 'NOT_FOUND',
     });
-    repo.sheetRows.set(sheetId, { ...repo.sheetRows.get(sheetId)!, status: 'rejected' });
+    repo.sheetRows.set(sheetId, {
+      ...repo.sheetRows.get(sheetId)!,
+      status: 'rejected',
+    });
     expect(await request('req-2', sheetId)).toEqual({
       allowed: false,
       reason: 'TIMESHEET_NOT_SUBMITTED',
@@ -571,7 +596,11 @@ describe('reserveBudget (BT-D6, BT-D7)', () => {
   it('a second timesheet cannot overshoot the remaining budget', async () => {
     budget.setProject('project', 200);
     await handlers.create.execute(
-      new CreateTimeEntryCommand(owner, { ...input, workDate: '2026-11-23', durationMinutes: 120 }),
+      new CreateTimeEntryCommand(owner, {
+        ...input,
+        workDate: '2026-11-23',
+        durationMinutes: 120,
+      }),
     );
     const other = await handlers.submit.execute(
       new SubmitTimesheetCommand(pm, 'project', '2026-11-23'),
@@ -609,7 +638,9 @@ describe('expiry', () => {
 describe('reads', () => {
   it('shows a virtual draft, the detail, impact and the project list to readers only', async () => {
     expect(
-      await handlers.getWeek.execute(new GetProjectWeekQuery(pm, 'project', WEEK)),
+      await handlers.getWeek.execute(
+        new GetProjectWeekQuery(pm, 'project', WEEK),
+      ),
     ).toMatchObject({ id: null, status: 'draft', totalMinutes: 0 });
     await log(45);
     const sheet = await submit();

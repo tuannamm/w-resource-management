@@ -60,7 +60,7 @@ describe('calendar and timesheet domain', () => {
       const allowed = {
         draft: ['submitted'],
         submitted: ['approved', 'rejected'],
-        approved: [],
+        approved: ['submitted'],
         rejected: ['submitted'],
       };
       for (const to of [
@@ -78,7 +78,7 @@ describe('calendar and timesheet domain', () => {
       }
     },
   );
-  it.each(['submitted', 'approved'] as const)('locks %s', (status) =>
+  it.each(['submitted'] as const)('locks %s', (status) =>
     expect(() => requireUnlocked(status)).toThrow(
       expect.objectContaining({ code: 'TIMESHEET_LOCKED' }),
     ),
@@ -118,7 +118,7 @@ it.each([
     'DAILY_LIMIT_EXCEEDED',
     'Total time for this day cannot exceed 1440 minutes',
   ],
-  ['TIMESHEET_LOCKED', 'Timesheet of this week is submitted or approved'],
+  ['TIMESHEET_LOCKED', 'Timesheet of this week is submitted'],
   [
     'CONCURRENT_UPDATE',
     'Timesheet was changed by another request; reload and try again',
@@ -176,10 +176,10 @@ describe('quarter hours and budget impact (BT-D2, BT-D8)', () => {
     });
   });
   it('detects reviewer-added entries and sums minutes', () => {
-    expect(
-      isReviewerAdded({ adjustments: [{ by: 'sm', at: new Date(), kind: 'created' }] }),
-    ).toBe(true);
+    expect(isReviewerAdded({ addedBySm: true })).toBe(true);
     expect(isReviewerAdded({})).toBe(false);
-    expect(sumMinutes([{ durationMinutes: 15 }, { durationMinutes: 30 }])).toBe(45);
+    expect(sumMinutes([{ durationMinutes: 15 }, { durationMinutes: 30 }])).toBe(
+      45,
+    );
   });
 });

@@ -18,7 +18,10 @@ import {
   type SafeWarningLogger,
   type TimeTrackingRepository,
 } from '../time-tracking/ports';
-import { sheetMinutes } from '../time-tracking/review-command.handlers';
+import {
+  roundEntries,
+  sheetMinutes,
+} from '../time-tracking/review-command.handlers';
 
 export type ApprovalDecisionKind = 'approved' | 'rejected';
 
@@ -95,6 +98,24 @@ export class ApplyApprovalDecisionHandler {
       const settled = await this.settleBudget(sheet, input);
       if (!settled) return 'ignored';
     }
+    if (input.decision === 'approved') {
+      for (const entry of await roundEntries(this.timeTracking, sheet)) {
+        await this.timeTracking.updateEntry(
+          {
+            ...entry,
+            approval: {
+              approvedAt: reviewedAt,
+              approvedBy: input.decidedBy,
+              approvedMinutes: entry.deletedAt ? 0 : entry.durationMinutes,
+            },
+            pendingChange: false,
+            updatedAt: this.timeTrackingClock.now(),
+            version: (entry.version ?? 1) + 1,
+          },
+          entry.version ?? 1,
+        );
+      }
+    }
     const decidedRequestIds = sheet.decidedRequestIds?.includes(input.requestId)
       ? [...sheet.decidedRequestIds]
       : [...(sheet.decidedRequestIds ?? []), input.requestId];
@@ -133,7 +154,8 @@ export class ApplyApprovalDecisionHandler {
     const held = await budget.reservation(input.requestId);
     if (held && held.timesheetId !== sheet.id) return false;
     if (input.decision === 'rejected') {
-      if (held?.status === 'held') await budget.release(input.requestId);
+      if (held?.status === 'held' || held?.status === 'guarded')
+        await budget.release(input.requestId);
       return true;
     }
     if (held?.status === 'held') {
@@ -143,7 +165,7 @@ export class ApplyApprovalDecisionHandler {
     if (held?.status === 'committed') return true;
     const minutes = await sheetMinutes(this.timeTracking, sheet);
     const now = this.timeTrackingClock.now();
-    if (held?.status === 'released') {
+    if (held?.status === 'released' && minutes > 0) {
       const reacquired = await budget.reserve({
         requestId: input.requestId,
         projectId: sheet.projectId,
@@ -162,9 +184,10 @@ export class ApplyApprovalDecisionHandler {
       await budget.commit(input.requestId);
       return true;
     }
-    this.logger.warn(
-      `Approving timesheet without prior budget hold (pre-check not configured) requestId=${input.requestId} timesheetId=${sheet.id} projectId=${sheet.projectId} minutes=${minutes}`,
-    );
+    if (minutes > 0)
+      this.logger.warn(
+        `Approving timesheet without prior budget hold (pre-check not configured) requestId=${input.requestId} timesheetId=${sheet.id} projectId=${sheet.projectId} minutes=${minutes}`,
+      );
     await budget.commitWithoutHold({
       requestId: input.requestId,
       projectId: sheet.projectId,

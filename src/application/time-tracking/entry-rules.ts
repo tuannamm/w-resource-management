@@ -17,7 +17,7 @@ export interface EntryFields {
   durationMinutes: number;
 }
 
-/** Members cannot touch a week whose project timesheet is submitted or approved. */
+/** Members cannot touch a submitted week; approved weeks accept new entries. */
 export async function requireWeekUnlocked(
   repository: TimeTrackingRepository,
   projectId: string,
