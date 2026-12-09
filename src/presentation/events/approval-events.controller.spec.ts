@@ -9,6 +9,7 @@ import { validateSync } from 'class-validator';
 import type { ConsumedEnvelope } from '@lib-infrastructure/events';
 import type { ApplyApprovalDecisionHandler } from '../../application/commands/apply-approval-decision.handler';
 import type { ListViewProjector } from '../../application/ports/list-views.ports';
+import type { TimeTrackingRepository } from '../../application/time-tracking/ports';
 import {
   ApprovalEventsController,
   ApprovalRequestApprovedData,
@@ -105,9 +106,11 @@ describe('ApprovalEventsController', () => {
   it('forwards created to projector and approved/rejected envelopes to ApplyApprovalDecisionHandler', async () => {
     const execute = jest.fn(async () => 'applied' as const);
     const onApprovalRequestCreated = jest.fn(async () => undefined);
+    const attachApprovalRequest = jest.fn(async () => true);
     const controller = new ApprovalEventsController(
       { execute } as unknown as ApplyApprovalDecisionHandler,
       { onApprovalRequestCreated } as unknown as ListViewProjector,
+      { attachApprovalRequest } as unknown as TimeTrackingRepository,
     );
 
     await controller.onCreated({
@@ -130,6 +133,24 @@ describe('ApprovalEventsController', () => {
       subjectType: 'task',
       subjectId: 'task-1',
     });
+    expect(attachApprovalRequest).not.toHaveBeenCalled();
+
+    await controller.onCreated({
+      id: 'ev-0-ts',
+      type: 'approval_request',
+      action: 'created',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: '2026-12-08T09:56:00.000Z',
+      correlationId: 'corr-0-ts',
+      actor: { type: 'user', id: 'pm-1' },
+      data: {
+        requestId: 'req-ts-0',
+        subject: { type: 'timesheet', id: 'ts-1' },
+      },
+    } as ConsumedEnvelope<ApprovalRequestCreatedData>);
+
+    expect(attachApprovalRequest).toHaveBeenCalledWith('ts-1', 'req-ts-0');
 
     await controller.onApproved({
       id: 'ev-1',

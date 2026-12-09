@@ -1,6 +1,10 @@
 import type { Project } from '../../domain/project/project';
 import { requireActive, setManager } from '../../domain/project/project';
 import {
+  allowNonSeniorManagerChecker,
+  type AuthorizationCheckerPort,
+} from '../ports/authorization.ports';
+import {
   noopListViewProjector,
   type ListViewProjector,
 } from '../ports/list-views.ports';
@@ -20,6 +24,7 @@ import {
   isDuplicate,
   loadProject,
   requireManager,
+  requireNotSeniorManager,
   requireUnusedOrLive,
   saveProject,
 } from '../resource-support';
@@ -33,6 +38,12 @@ import {
   SetProjectManagerCommand,
   UpdateProjectCommand,
 } from './project.commands';
+function budgetMinutesOf(hours: number): number {
+  const minutes = Math.round(hours * 60);
+  if (!Number.isFinite(hours) || minutes <= 0 || minutes % 15 !== 0)
+    fail('VALIDATION_ERROR', 'Budget must be a positive multiple of 0.25 hours');
+  return minutes;
+}
 export class CreateProjectHandler {
   constructor(
     private readonly projects: ProjectRepository,
@@ -40,6 +51,7 @@ export class CreateProjectHandler {
     private readonly ids: IdGenerator,
     private readonly uow: TransactionRunner,
     private readonly listViews: ListViewProjector = noopListViewProjector,
+    private readonly authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
   ) {}
   async execute({ actor, input, idempotencyKey }: CreateProjectCommand) {
     if (idempotencyKey) {
@@ -50,11 +62,20 @@ export class CreateProjectHandler {
       if (existing) return projectView(requireUnusedOrLive(existing), actor);
     }
     checkDates(input.startDate, input.endDate);
+    const { budgetHours, ...fields } = input;
+    const budgetMinutes =
+      budgetHours !== undefined ? budgetMinutesOf(budgetHours) : undefined;
+    if (input.managerId) {
+      await requireNotSeniorManager(this.authz, input.managerId);
+    }
     try {
       return await this.uow.run(async () => {
         const now = this.clock.now();
         const project: Project = {
-          ...input,
+          ...fields,
+          ...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
+          consumedMinutes: 0,
+          reservedMinutes: 0,
           id: this.ids.next(),
           status: 'active',
           approvalRevision: 0,
@@ -182,8 +203,12 @@ export class SetProjectManagerHandler {
     private readonly uow: TransactionRunner,
     private readonly events: ProjectManagerChangedPublisher,
     private readonly listViews: ListViewProjector = noopListViewProjector,
+    private readonly authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
   ) {}
   async execute({ actor, id, userId }: SetProjectManagerCommand) {
+    const candidateProject = await loadProject(this.projects, id, actor);
+    requireActive(candidateProject);
+    await requireNotSeniorManager(this.authz, userId);
     return this.uow.run(async () => {
       const project = await loadProject(this.projects, id, actor);
       const previousManagerId = project.managerId;

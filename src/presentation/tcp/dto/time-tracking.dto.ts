@@ -1,6 +1,7 @@
 import {
   IsBoolean,
   IsDateString,
+  IsDivisibleBy,
   IsIn,
   IsInt,
   IsString,
@@ -18,24 +19,37 @@ import {
   timeEntryListSpec,
   timesheetListSpec,
 } from '../../../bootstrap/list-specs';
+const QUARTER = 15;
 export class CreateTimeEntryDto {
   @IsUUID('4') projectId: string;
-  @optional() @IsUUID('4') taskId?: string;
+  @IsUUID('4') taskId: string;
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   @IsDateString({ strict: true })
   workDate: string;
-  @IsInt() @Min(1) @Max(1440) durationMinutes: number;
+  @IsInt() @Min(QUARTER) @Max(1440) @IsDivisibleBy(QUARTER)
+  durationMinutes: number;
   @optional() @IsString() @MaxLength(500) note?: string;
   @optional() @IsBoolean() billable?: boolean;
 }
 export class UpdateTimeEntryDto {
-  @optional() @IsUUID('4') projectId?: string;
   @optional() @IsUUID('4') taskId?: string;
   @optional()
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   @IsDateString({ strict: true })
   workDate?: string;
-  @optional() @IsInt() @Min(1) @Max(1440) durationMinutes?: number;
+  @optional() @IsInt() @Min(QUARTER) @Max(1440) @IsDivisibleBy(QUARTER)
+  durationMinutes?: number;
+  @optional() @IsString() @MaxLength(500) note?: string;
+  @optional() @IsBoolean() billable?: boolean;
+}
+/** SM entry added while reviewing: the project comes from the timesheet. */
+export class ReviewEntryDto {
+  @IsUUID('4') taskId: string;
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  @IsDateString({ strict: true })
+  workDate: string;
+  @IsInt() @Min(QUARTER) @Max(1440) @IsDivisibleBy(QUARTER)
+  durationMinutes: number;
   @optional() @IsString() @MaxLength(500) note?: string;
   @optional() @IsBoolean() billable?: boolean;
 }
@@ -58,5 +72,4 @@ export class ListTimesheetsDto extends CursorPageQuery(timesheetListSpec) {
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   @IsDateString({ strict: true })
   weekStart?: string;
-  @optional() @IsUUID('4') userId?: string;
 }

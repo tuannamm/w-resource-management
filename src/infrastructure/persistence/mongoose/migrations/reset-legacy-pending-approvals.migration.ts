@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { DatabaseConnection, UnitOfWork } from '@lib-infrastructure/database';
 
 export const RESOURCE_MIGRATIONS_COLLECTION = 'resource_migrations';
@@ -53,7 +53,7 @@ function isTransientTransactionError(error: unknown): boolean {
  * before the worker starts serving RPC or RabbitMQ events, without publishing domain events.
  */
 @Injectable()
-export class ResetLegacyPendingApprovalsMigration implements OnModuleInit {
+export class ResetLegacyPendingApprovalsMigration {
   private readonly logger = new Logger(
     ResetLegacyPendingApprovalsMigration.name,
   );
@@ -63,10 +63,6 @@ export class ResetLegacyPendingApprovalsMigration implements OnModuleInit {
     private readonly uow: Pick<UnitOfWork, 'run' | 'currentSession'>,
     private readonly clock: MigrationClock = { now: () => new Date() },
   ) {}
-
-  async onModuleInit(): Promise<void> {
-    await this.run();
-  }
 
   async run(): Promise<LegacyPendingApprovalsMigrationResult> {
     const db = this.connection.db;

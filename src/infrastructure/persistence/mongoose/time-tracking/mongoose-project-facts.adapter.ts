@@ -2,7 +2,9 @@ import type { Connection } from 'mongoose';
 import { ProjectFactsPort } from '../../../../application/time-tracking/ports';
 interface ProjectRow {
   _id: string;
+  name: string;
   status: 'active' | 'archived';
+  budgetMinutes?: number | null;
   managerId: string;
   members: { userId: string }[];
   deletedAt: Date | null;
@@ -24,7 +26,11 @@ export class MongooseProjectFactsAdapter extends ProjectFactsPort {
     return row
       ? {
           id: row._id,
+          name: row.name,
           status: row.status,
+          ...(typeof row.budgetMinutes === 'number'
+            ? { budgetMinutes: row.budgetMinutes }
+            : {}),
           managerId: row.managerId,
           members: row.members.map(({ userId }) => ({ userId })),
         }

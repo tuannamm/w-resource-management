@@ -10,6 +10,7 @@ import { createConnection, type Connection } from 'mongoose';
 import { UnitOfWork } from '@lib-infrastructure/database';
 import { OUTBOX_COLLECTION } from '@lib-infrastructure/events';
 import { AppModule } from '../src/app.module';
+import { PROJECT_TIMESHEET_MODEL_MIGRATION_ID } from '../src/infrastructure/persistence/mongoose/migrations/reset-project-timesheet-model.migration';
 import {
   LEGACY_PENDING_APPROVALS_MIGRATION_ID,
   RESOURCE_MIGRATIONS_COLLECTION,
@@ -534,6 +535,11 @@ describe('O3 migration integration: reset legacy pending approvals (real Mongo r
 
     try {
       process.env.SERVICE_NAME = 'w-resource-management';
+      // The wipe migration is covered by its own suite; here its marker is already set.
+      await conn.db!.collection(RESOURCE_MIGRATIONS_COLLECTION).insertOne({
+        _id: PROJECT_TIMESHEET_MODEL_MIGRATION_ID,
+        appliedAt: new Date(),
+      } as any);
       await app.init();
 
       expect(

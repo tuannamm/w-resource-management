@@ -20,6 +20,12 @@ export interface Project {
   members: ProjectMember[];
   startDate?: string;
   endDate?: string;
+  /** Hour budget in minutes; optional, set at creation and never changed. */
+  budgetMinutes?: number;
+  /** Minutes of approved timesheets. Mutated only by the budget repository. */
+  consumedMinutes?: number;
+  /** Minutes held for timesheets being approved. Mutated only by the budget repository. */
+  reservedMinutes?: number;
   createdBy: string;
   idempotencyKey?: string;
   createdAt: string;

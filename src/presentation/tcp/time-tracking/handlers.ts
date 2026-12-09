@@ -5,16 +5,20 @@ import { CreateApprovalRequestCommand } from '../../../infrastructure/commands';
 import { timesheetSubjectLabel } from '../../../infrastructure/events/timesheet-submitted.event';
 import { UnitOfWork } from '@lib-infrastructure/database';
 import { TimesheetSubmittedEvent } from '../../../infrastructure/events/timesheet-submitted.event';
+import { ConfigService } from '@nestjs/config';
 import {
+  ApprovalRevisionPort,
+  BudgetRepository,
   Clock,
   IdGenerator,
   ProjectFactsPort,
   TimeTrackingRepository,
-  UserLabelReaderPort,
 } from '../../../application/time-tracking/ports';
 import * as Commands from '../../../application/time-tracking/time-tracking.commands';
 import * as Queries from '../../../application/time-tracking/time-tracking.queries';
 import * as CommandHandlers from '../../../application/time-tracking/time-tracking-command.handlers';
+import * as ReviewHandlers from '../../../application/time-tracking/review-command.handlers';
+import * as BudgetHandlers from '../../../application/time-tracking/budget.handlers';
 import * as QueryHandlers from '../../../application/time-tracking/time-tracking-query.handlers';
 // Nest adapters only register and inject the framework-free application handlers.
 @CommandHandler(Commands.CreateTimeEntryCommand)
@@ -26,8 +30,9 @@ export class NestCreateTimeEntryHandler
     @Inject(ProjectFactsPort) facts: ProjectFactsPort,
     @Inject(Clock) clock: Clock,
     @Inject(IdGenerator) ids: IdGenerator,
+    uow: UnitOfWork,
   ) {
-    super(repository, facts, clock, ids);
+    super(repository, facts, clock, ids, uow);
   }
 }
 @CommandHandler(Commands.UpdateTimeEntryCommand)
@@ -38,8 +43,10 @@ export class NestUpdateTimeEntryHandler
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(ProjectFactsPort) facts: ProjectFactsPort,
     @Inject(Clock) clock: Clock,
+    @Inject(IdGenerator) ids: IdGenerator,
+    uow: UnitOfWork,
   ) {
-    super(repository, facts, clock);
+    super(repository, facts, clock, ids, uow);
   }
 }
 @CommandHandler(Commands.DeleteTimeEntryCommand)
@@ -48,8 +55,11 @@ export class NestDeleteTimeEntryHandler
 {
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(Clock) clock: Clock,
+    @Inject(IdGenerator) ids: IdGenerator,
+    uow: UnitOfWork,
   ) {
-    super(repository);
+    super(repository, clock, ids, uow);
   }
 }
 @CommandHandler(Commands.SubmitTimesheetCommand)
@@ -58,28 +68,88 @@ export class NestSubmitTimesheetHandler
 {
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
     @Inject(Clock) clock: Clock,
     @Inject(IdGenerator) ids: IdGenerator,
     uow: UnitOfWork,
-    @Inject(UserLabelReaderPort) userLabels: UserLabelReaderPort,
+    @Inject(ApprovalRevisionPort) revisions: ApprovalRevisionPort,
     eventBus: EventBus,
     commandBus: CommandBus,
   ) {
-    super(repository, clock, ids, uow, userLabels, {
-      publish: async (data) => {
+    super(repository, facts, clock, ids, uow, revisions, {
+      publish: async (data, scopeRevision) => {
         await eventBus.publish(new TimesheetSubmittedEvent(data));
+        // Scope = the project; no named approvers, so anyone holding approvals:decide may decide.
         commandBus.send(
           new CreateApprovalRequestCommand({
             subject: {
               type: 'timesheet',
               id: data.timesheetId,
-              label: timesheetSubjectLabel(data.userLabel, data.weekStart),
+              label: timesheetSubjectLabel(data.projectName, data.weekStart),
             },
+            scope: { projectId: data.projectId, label: data.projectName },
+            scopeRevision,
             approvers: [],
           }),
         );
       },
     });
+  }
+}
+@CommandHandler(Commands.ReviewAddEntryCommand)
+export class NestReviewAddEntryHandler extends ReviewHandlers.ReviewAddEntryHandler {
+  constructor(
+    @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(BudgetRepository) budget: BudgetRepository,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
+    @Inject(Clock) clock: Clock,
+    uow: UnitOfWork,
+    @Inject(IdGenerator) ids: IdGenerator,
+  ) {
+    super(repository, budget, facts, clock, uow, ids);
+  }
+}
+@CommandHandler(Commands.ReviewUpdateEntryCommand)
+export class NestReviewUpdateEntryHandler extends ReviewHandlers.ReviewUpdateEntryHandler {
+  constructor(
+    @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(BudgetRepository) budget: BudgetRepository,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
+    @Inject(Clock) clock: Clock,
+    uow: UnitOfWork,
+  ) {
+    super(repository, budget, facts, clock, uow);
+  }
+}
+@CommandHandler(Commands.ReviewDeleteEntryCommand)
+export class NestReviewDeleteEntryHandler extends ReviewHandlers.ReviewDeleteEntryHandler {
+  constructor(
+    @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(BudgetRepository) budget: BudgetRepository,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
+    @Inject(Clock) clock: Clock,
+    uow: UnitOfWork,
+  ) {
+    super(repository, budget, facts, clock, uow);
+  }
+}
+@CommandHandler(Commands.ReserveBudgetCommand)
+export class NestReserveBudgetHandler extends BudgetHandlers.ReserveBudgetHandler {
+  constructor(
+    @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(BudgetRepository) budget: BudgetRepository,
+    @Inject(Clock) clock: Clock,
+    uow: UnitOfWork,
+    config: ConfigService,
+  ) {
+    super(
+      repository,
+      budget,
+      clock,
+      uow,
+      Number(config.get('BUDGET_RESERVATION_TTL_MS')) ||
+        BudgetHandlers.DEFAULT_RESERVATION_TTL_MS,
+    );
   }
 }
 @QueryHandler(Queries.ListMyTimeEntriesQuery)
@@ -103,32 +173,41 @@ export class NestListProjectTimeEntriesHandler
     super(repository, facts);
   }
 }
-@QueryHandler(Queries.GetMyTimesheetQuery)
-export class NestGetMyTimesheetHandler
-  extends QueryHandlers.GetMyTimesheetHandler
-{
+@QueryHandler(Queries.GetProjectWeekQuery)
+export class NestGetProjectWeekHandler extends QueryHandlers.GetProjectWeekHandler {
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
   ) {
-    super(repository);
+    super(repository, facts);
   }
 }
 @QueryHandler(Queries.GetTimesheetQuery)
 export class NestGetTimesheetHandler extends QueryHandlers.GetTimesheetHandler {
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
   ) {
-    super(repository);
+    super(repository, facts);
   }
 }
-@QueryHandler(Queries.ListTimesheetsQuery)
-export class NestListTimesheetsHandler
-  extends QueryHandlers.ListTimesheetsHandler
-{
+@QueryHandler(Queries.GetBudgetImpactQuery)
+export class NestGetBudgetImpactHandler extends QueryHandlers.GetBudgetImpactHandler {
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(BudgetRepository) budget: BudgetRepository,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
   ) {
-    super(repository);
+    super(repository, budget, facts);
+  }
+}
+@QueryHandler(Queries.ListProjectTimesheetsQuery)
+export class NestListProjectTimesheetsHandler extends QueryHandlers.ListProjectTimesheetsHandler {
+  constructor(
+    @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
+  ) {
+    super(repository, facts);
   }
 }
 export const TIME_TRACKING_HANDLERS = [
@@ -136,9 +215,14 @@ export const TIME_TRACKING_HANDLERS = [
   NestUpdateTimeEntryHandler,
   NestDeleteTimeEntryHandler,
   NestSubmitTimesheetHandler,
+  NestReviewAddEntryHandler,
+  NestReviewUpdateEntryHandler,
+  NestReviewDeleteEntryHandler,
+  NestReserveBudgetHandler,
   NestListMyTimeEntriesHandler,
   NestListProjectTimeEntriesHandler,
-  NestGetMyTimesheetHandler,
+  NestGetProjectWeekHandler,
   NestGetTimesheetHandler,
-  NestListTimesheetsHandler,
+  NestGetBudgetImpactHandler,
+  NestListProjectTimesheetsHandler,
 ];

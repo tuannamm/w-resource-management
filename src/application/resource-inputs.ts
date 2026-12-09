@@ -6,6 +6,8 @@ export interface ProjectCreate {
   description?: string;
   startDate?: string;
   endDate?: string;
+  /** Hour budget, whole quarter hours; immutable once the project exists. */
+  budgetHours?: number;
 }
 export interface ProjectPatch {
   name?: string;

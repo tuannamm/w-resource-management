@@ -12,14 +12,31 @@ it('validates create fields and accepts false', async () => {
   expect(
     await dto(CreateTimeEntryDto, {
       projectId: id,
+      taskId: id,
       workDate: '2026-11-30',
-      durationMinutes: 1,
+      durationMinutes: 15,
       billable: false,
     }),
   ).toMatchObject({ billable: false });
 });
 it.each([
-  'projectId',
+  { durationMinutes: 20 },
+  { durationMinutes: 1 },
+  { durationMinutes: 0 },
+  { durationMinutes: undefined },
+  { taskId: undefined },
+])('rejects create %j (task required, 15-minute steps)', async (override) => {
+  await expect(
+    dto(CreateTimeEntryDto, {
+      projectId: id,
+      taskId: id,
+      workDate: '2026-11-30',
+      durationMinutes: 15,
+      ...override,
+    }),
+  ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+});
+it.each([
   'taskId',
   'workDate',
   'durationMinutes',
@@ -39,6 +56,8 @@ it('preserves omitted PATCH fields as absent', async () =>
   }));
 it.each([
   { version: 1 },
+  { projectId: id },
+  { durationMinutes: 20 },
   { userId: id },
   { note: 'x'.repeat(501) },
   { durationMinutes: 0 },

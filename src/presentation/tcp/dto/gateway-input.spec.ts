@@ -27,7 +27,7 @@ import {
   DeleteProjectInput,
   DeleteTaskInput,
   DeleteTimeEntryInput,
-  GetMyTimesheetInput,
+  GetProjectWeekInput,
   GetProjectInput,
   GetTaskInput,
   GetTimesheetInput,
@@ -37,7 +37,12 @@ import {
   ListProjectTimeEntriesInput,
   ListProjectsInput,
   ListTasksInput,
-  ListTimesheetsInput,
+  ListProjectTimesheetsInput,
+  GetBudgetImpactInput,
+  ReviewAddEntryInput,
+  ReviewUpdateEntryInput,
+  ReviewDeleteEntryInput,
+  ReserveBudgetInput,
   RemoveMemberInput,
   RestoreProjectInput,
   SetProjectManagerInput,
@@ -82,15 +87,20 @@ const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
   'resource.timeEntries.delete': DeleteTimeEntryInput,
   'resource.timeEntries.listMine': ListMyTimeEntriesInput,
   'resource.timeEntries.listByProject': ListProjectTimeEntriesInput,
-  'resource.timesheets.getMine': GetMyTimesheetInput,
+  'resource.timesheets.getWeek': GetProjectWeekInput,
   'resource.timesheets.submit': SubmitTimesheetInput,
-  'resource.timesheets.list': ListTimesheetsInput,
+  'resource.timesheets.listByProject': ListProjectTimesheetsInput,
   'resource.timesheets.get': GetTimesheetInput,
+  'resource.timesheets.budgetImpact': GetBudgetImpactInput,
+  'resource.timesheets.entries.add': ReviewAddEntryInput,
+  'resource.timesheets.entries.update': ReviewUpdateEntryInput,
+  'resource.timesheets.entries.delete': ReviewDeleteEntryInput,
+  'resource.timesheets.reserveBudget': ReserveBudgetInput,
 };
 
 const EXPECTED_NO_INPUT_PATTERNS = ['resource.ping'] as const;
 
-it('covers all 30 message handlers against explicit per-pattern @Payload and no-input inventory', () => {
+it('covers all 37 message handlers against explicit per-pattern @Payload and no-input inventory', () => {
   expect(findGatewayRpcIssues(controllers)).toEqual([]);
 
   const discovered = new Map<

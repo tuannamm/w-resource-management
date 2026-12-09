@@ -8,25 +8,21 @@ import {
 } from 'class-validator';
 import type { TimesheetSubmittedPayload } from '../../application/ports/task-completion.ports';
 
-export const MAX_TIMESHEET_USER_LABEL_LENGTH = 170;
-
 export function timesheetSubjectLabel(
-  userLabel: string,
+  projectName: string,
   weekStart: string,
 ): string {
-  return `Timesheet ${userLabel} tuần ${weekStart}`;
+  return `Timesheet ${projectName} tuần ${weekStart}`;
 }
 
 export class TimesheetSubmittedData implements TimesheetSubmittedPayload {
   @IsUUID('4') timesheetId!: string;
-  @IsUUID('4') userId!: string;
+  @IsUUID('4') projectId!: string;
+  @IsString() @Matches(/\S/) @MaxLength(100) projectName!: string;
   @Matches(/^\d{4}-\d{2}-\d{2}$/)
   @IsDateString({ strict: true })
   weekStart!: string;
-  @IsString()
-  @Matches(/\S/)
-  @MaxLength(MAX_TIMESHEET_USER_LABEL_LENGTH)
-  userLabel!: string;
+  @IsUUID('4') submittedBy!: string;
 }
 
 @IntegrationEvent({
@@ -38,8 +34,9 @@ export class TimesheetSubmittedData implements TimesheetSubmittedPayload {
     target: {
       type: 'timesheet',
       id: d.timesheetId,
-      label: timesheetSubjectLabel(d.userLabel, d.weekStart),
+      label: timesheetSubjectLabel(d.projectName, d.weekStart),
     },
+    scope: { projectId: d.projectId, label: d.projectName },
   }),
 })
 export class TimesheetSubmittedEvent extends BaseEvent<TimesheetSubmittedData> {}

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Module, type DynamicModule } from '@nestjs/common';
+import { Inject, Injectable, Logger, Module, type DynamicModule, type OnModuleInit } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { CqrsModule, EventBus } from '@nestjs/cqrs';
 import { HealthModule } from '@lib-infrastructure/core';
@@ -19,6 +19,7 @@ import {
 import { RabbitMQModule, RabbitMQService } from '@lib-infrastructure/rabbitmq';
 import { ServiceDiscoveryModule } from '@org/service-discovery-client';
 import { ApplyApprovalDecisionHandler } from './application/commands/apply-approval-decision.handler';
+import type { AuthorizationCheckerPort } from './application/ports/authorization.ports';
 import type {
   ListViewProjector,
   TaskListViewReader,
@@ -29,11 +30,13 @@ import type {
   TaskRepository,
 } from './application/ports/resource.ports';
 import {
+  BudgetRepository,
   Clock as TimeTrackingClock,
   TimeTrackingRepository,
   UserLabelReaderPort,
 } from './application/time-tracking/ports';
 import {
+  AUTHORIZATION_CHECKER,
   LIST_VIEW_PROJECTOR,
   PROJECT_LIST_VIEW_READER,
   PROJECT_REPOSITORY,
@@ -47,6 +50,7 @@ import {
   ReassignApproversCommand,
 } from './infrastructure/commands';
 import { DiscoveredActivityLogClient } from './infrastructure/activity-log.client';
+import { DiscoveredAuthorizationChecker } from './infrastructure/authorization.client';
 import {
   RESOURCE_INTEGRATION_EVENTS,
   TaskCompletedEvent,
@@ -58,9 +62,12 @@ import {
 import { ListViewsRebuilder } from './infrastructure/persistence/mongoose/list-views/list-views.rebuilder';
 import { MongoListViewProjector } from './infrastructure/persistence/mongoose/list-views/mongo-list-view.projector';
 import { RebuildListViewsMigration } from './infrastructure/persistence/mongoose/migrations/rebuild-list-views.migration';
+import { ResetProjectTimesheetModelMigration } from './infrastructure/persistence/mongoose/migrations/reset-project-timesheet-model.migration';
 import { ResetLegacyPendingApprovalsMigration } from './infrastructure/persistence/mongoose/migrations/reset-legacy-pending-approvals.migration';
 import { MongoProjectRepository } from './infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from './infrastructure/persistence/mongoose/task.repository';
+import { MongooseBudgetRepository } from './infrastructure/persistence/mongoose/time-tracking/mongoose-budget.repository';
+import { MongooseTimeTrackingRepository } from './infrastructure/persistence/mongoose/time-tracking/mongoose-time-tracking.repository';
 import { ListProjectActivitiesHandler } from './presentation/cqrs/project-activities';
 import { ResourceCqrsHandlers } from './presentation/cqrs/resource.handlers';
 import { ApprovalEventsController } from './presentation/events/approval-events.controller';
@@ -75,6 +82,7 @@ import { TimeTrackingModule } from './time-tracking.module';
 export interface AppModuleOptions {
   readonly env?: Record<string, string | undefined>;
   readonly relay?: EventRelayOptions;
+  readonly authorizationChecker?: AuthorizationCheckerPort;
 }
 
 const DEFAULT_ENV = {
@@ -91,6 +99,42 @@ const DEFAULT_ENV = {
   USERS_ID_FIELD: 'keycloakUserId',
   APPROVAL_COLLECTION: 'approval_requests',
 } as const;
+
+@Injectable()
+export class ResourceStartupBootstrap implements OnModuleInit {
+  constructor(
+    private readonly resetProjectTimesheetModel: ResetProjectTimesheetModelMigration,
+    private readonly resetLegacyPendingApprovals: ResetLegacyPendingApprovalsMigration,
+    private readonly rebuildListViews: RebuildListViewsMigration,
+    @Inject(PROJECT_REPOSITORY)
+    private readonly projects: MongoProjectRepository,
+    @Inject(TASK_REPOSITORY)
+    private readonly tasks: MongoTaskRepository,
+    @Inject(PROJECT_LIST_VIEW_READER)
+    private readonly projectViews: MongoProjectListViewRepository,
+    @Inject(TASK_LIST_VIEW_READER)
+    private readonly taskViews: MongoTaskListViewRepository,
+    private readonly timeTracking: MongooseTimeTrackingRepository,
+    private readonly budget: MongooseBudgetRepository,
+  ) {}
+
+  async onModuleInit(): Promise<void> {
+    // 1. Wipe legacy model and drop obsolete legacy indexes BEFORE building new unique indexes.
+    await this.resetProjectTimesheetModel.run();
+    // 2. Build current schema indexes on all collections.
+    await Promise.all([
+      this.projects.ensureIndexes(),
+      this.tasks.ensureIndexes(),
+      this.projectViews.ensureIndexes(),
+      this.taskViews.ensureIndexes(),
+      this.timeTracking.ensureIndexes(),
+      this.budget.ensureIndexes(),
+    ]);
+    // 3. Reset any remaining pre-O3 submitted/in-review records & rebuild list views.
+    await this.resetLegacyPendingApprovals.run();
+    await this.rebuildListViews.run();
+  }
+}
 
 @Module({})
 export class AppModule {
@@ -168,6 +212,13 @@ export class AppModule {
       providers: [
         DiscoveredActivityLogClient,
         {
+          provide: AUTHORIZATION_CHECKER,
+          inject: [ConfigService],
+          useFactory: (config: ConfigService) =>
+            options.authorizationChecker ??
+            new DiscoveredAuthorizationChecker(config),
+        },
+        {
           provide: ListProjectActivitiesHandler,
           inject: [PROJECT_REPOSITORY, DiscoveredActivityLogClient],
           useFactory: (projects, client) =>
@@ -176,53 +227,34 @@ export class AppModule {
         {
           provide: PROJECT_REPOSITORY,
           inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: async (
+          useFactory: (
             connection: DatabaseConnection,
             uow: UnitOfWork,
-          ) => {
-            const repository = new MongoProjectRepository(connection, uow);
-            await repository.ensureIndexes();
-            return repository;
-          },
+          ) => new MongoProjectRepository(connection, uow),
         },
         {
           provide: TASK_REPOSITORY,
           inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: async (
+          useFactory: (
             connection: DatabaseConnection,
             uow: UnitOfWork,
-          ) => {
-            const repository = new MongoTaskRepository(connection, uow);
-            await repository.ensureIndexes();
-            return repository;
-          },
+          ) => new MongoTaskRepository(connection, uow),
         },
         {
           provide: PROJECT_LIST_VIEW_READER,
           inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: async (
+          useFactory: (
             connection: DatabaseConnection,
             uow: UnitOfWork,
-          ) => {
-            const repository = new MongoProjectListViewRepository(
-              connection,
-              uow,
-            );
-            await repository.ensureIndexes();
-            return repository;
-          },
+          ) => new MongoProjectListViewRepository(connection, uow),
         },
         {
           provide: TASK_LIST_VIEW_READER,
           inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: async (
+          useFactory: (
             connection: DatabaseConnection,
             uow: UnitOfWork,
-          ) => {
-            const repository = new MongoTaskListViewRepository(connection, uow);
-            await repository.ensureIndexes();
-            return repository;
-          },
+          ) => new MongoTaskListViewRepository(connection, uow),
         },
         {
           provide: LIST_VIEW_PROJECTOR,
@@ -249,6 +281,7 @@ export class AppModule {
             TimeTrackingClock,
             LIST_VIEW_PROJECTOR,
             TASK_LIST_VIEW_READER,
+            BudgetRepository,
           ],
           useFactory: (
             projects: ProjectRepository,
@@ -259,8 +292,10 @@ export class AppModule {
             timeTrackingClock: TimeTrackingClock,
             listViews: ListViewProjector,
             taskViews: TaskListViewReader,
-          ) =>
-            new ApplyApprovalDecisionHandler(
+            budget: BudgetRepository,
+          ) => {
+            const logger = new Logger(ApplyApprovalDecisionHandler.name);
+            return new ApplyApprovalDecisionHandler(
               projects,
               tasks,
               resourceClock,
@@ -272,7 +307,16 @@ export class AppModule {
               timeTrackingClock,
               listViews,
               taskViews,
-            ),
+              budget,
+              { warn: (message) => logger.warn(message) },
+            );
+          },
+        },
+        {
+          provide: ResetProjectTimesheetModelMigration,
+          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          useFactory: (connection: DatabaseConnection, uow: UnitOfWork) =>
+            new ResetProjectTimesheetModelMigration(connection, uow),
         },
         {
           provide: ResetLegacyPendingApprovalsMigration,
@@ -305,19 +349,28 @@ export class AppModule {
             getDatabaseConnectionToken(),
             ListViewsRebuilder,
             ResetLegacyPendingApprovalsMigration,
+            ResetProjectTimesheetModelMigration,
           ],
           useFactory: (
             connection: DatabaseConnection,
             rebuilder: ListViewsRebuilder,
             legacyMigration: ResetLegacyPendingApprovalsMigration,
+            wipeMigration: ResetProjectTimesheetModelMigration,
           ) =>
             new RebuildListViewsMigration(
               connection,
               rebuilder,
               undefined,
-              legacyMigration,
+              {
+                // The wipe goes first so the rebuild never sees old-model rows.
+                run: async () => {
+                  await wipeMigration.run();
+                  return legacyMigration.run();
+                },
+              },
             ),
         },
+        ResourceStartupBootstrap,
         ...ResourceCqrsHandlers,
       ],
     };

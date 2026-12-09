@@ -30,6 +30,9 @@ const projectSchema = new Schema(
     members: [memberSchema],
     startDate: String,
     endDate: String,
+    budgetMinutes: { type: Number, min: 1 },
+    consumedMinutes: { type: Number, min: 0 },
+    reservedMinutes: { type: Number, min: 0 },
     createdBy: String,
     idempotencyKey: String,
     createdAt: { type: Date, required: true },
@@ -95,18 +98,37 @@ export class MongoProjectRepository implements ProjectRepository {
     await this.model.create(toDocument(project));
   }
   async save(project: Project, expectedVersion: number): Promise<boolean> {
-    const result = await this.model
-      .replaceOne(
+    // Budget counters are moved atomically by the budget repository; a full
+    // replace from a stale read must never overwrite them.
+    const {
+      consumedMinutes: _consumed,
+      reservedMinutes: _reserved,
+      ...fields
+    } = toDocument(project) as Record<string, unknown>;
+    // Cast through the schema so dates are stored as dates, as replaceOne did.
+    const casted = new this.model(fields).toObject({ depopulate: true });
+    const result = await this.model.collection.updateOne(
+      {
+        _id: project.id as never,
+        version: expectedVersion,
+        deletedAt: null,
+        approvalRevision: project.approvalRevision ?? { $exists: false },
+      },
+      [
         {
-          _id: project.id,
-          version: expectedVersion,
-          deletedAt: null,
-          approvalRevision: project.approvalRevision ?? { $exists: false },
+          $replaceWith: {
+            $mergeObjects: [
+              { $literal: casted },
+              {
+                consumedMinutes: '$consumedMinutes',
+                reservedMinutes: '$reservedMinutes',
+              },
+            ],
+          },
         },
-        toDocument(project),
-        { session: this.uow?.currentSession() },
-      )
-      .exec();
+      ],
+      { session: this.uow?.currentSession() },
+    );
     return result.modifiedCount === 1;
   }
   async nextApprovalRevision(projectId: string): Promise<number> {

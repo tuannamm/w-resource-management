@@ -60,6 +60,7 @@ export const taskListSpec = defineListSpec({
 });
 
 // submittedAt is optional/undefined on draft and reopened timesheets and excluded per D8.
+// Timesheets belong to one project, so every shape is scoped by projectId.
 export const timesheetListSpec = defineListSpec({
   name: 'timesheets',
   sortable: {
@@ -67,13 +68,11 @@ export const timesheetListSpec = defineListSpec({
   },
   defaultSort: { by: 'weekStart', order: 'desc' },
   limit: { default: 10, max: 100 },
-  filters: ['status', 'weekStart', 'userId'],
+  filters: ['projectId', 'status', 'weekStart'],
   indexedShapes: [
-    [],
-    ['status'],
-    ['status', 'weekStart'],
-    ['userId'],
-    ['status', 'userId'],
+    ['projectId'],
+    ['projectId', 'status'],
+    ['projectId', 'status', 'weekStart'],
   ],
 });
 

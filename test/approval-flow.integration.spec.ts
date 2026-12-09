@@ -25,6 +25,7 @@ import {
   EVENT_VERSION_HEADER,
   startRabbitMQ,
 } from '@lib-infrastructure/rabbitmq';
+import { allowNonSeniorManagerChecker } from '../src/application/ports/authorization.ports';
 import { AppModule } from '../src/app.module';
 import {
   CreateProjectCommand,
@@ -187,7 +188,10 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     await amqpChannel.bindQueue(observerQueue, exchange, 'project.*');
 
     app = await NestFactory.create(
-      AppModule.forRoot({ relay: { intervalMs: 50 } }),
+      AppModule.forRoot({
+        relay: { intervalMs: 50 },
+        authorizationChecker: allowNonSeniorManagerChecker,
+      }),
       { logger: false, abortOnError: false },
     );
     await app.init();
@@ -241,6 +245,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       'task_counters',
       'timesheets',
       'time_entries',
+      'budget_reservations',
       'users',
       OUTBOX_COLLECTION,
       INBOX_COLLECTION,
@@ -249,6 +254,21 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     }
     await drainObserver();
   });
+
+  const seedEntry = (projectId: string, userId: string, minutes = 60) =>
+    connection.db!.collection('time_entries').insertOne({
+      _id: randomUUID() as any,
+      userId,
+      projectId,
+      taskId: randomUUID(),
+      workDate: '2026-11-30',
+      weekStart: '2026-11-30',
+      durationMinutes: minutes,
+      billable: false,
+      createdBy: userId,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
 
   it.each(['timesheet', 'manager'] as const)(
     'rolls back %s state, event and command together',
@@ -264,13 +284,14 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
           managerId: actor.userId,
         }),
       );
+      await seedEntry(project.id, actor.userId);
       const uow = app!.get(UnitOfWork);
       const beforeCount = await outbox.countDocuments({});
       await expect(
         uow.run(async () => {
           if (operation === 'timesheet') {
             await commandBus.execute(
-              new SubmitTimesheetCommand(actor, '2026-11-30'),
+              new SubmitTimesheetCommand(actor, project.id, '2026-11-30'),
             );
           } else {
             await commandBus.execute(
@@ -292,7 +313,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       ).rejects.toThrow('rollback event and command');
       expect(await outbox.countDocuments({})).toBe(beforeCount);
       expect(
-        await timeTracking.sheetForWeek(actor.userId, '2026-11-30'),
+        await timeTracking.sheetForWeek(project.id, '2026-11-30'),
       ).toBeNull();
       expect((await projects.find(project.id))?.managerId).toBe(actor.userId);
       expect((await projects.find(project.id))?.approvalRevision).toBe(0);
@@ -303,11 +324,24 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     const memberId = randomUUID();
     const seniorId = randomUUID();
     const requestId = randomUUID();
-    await connection.db!.collection('users').insertOne({
-      keycloakUserId: memberId,
-      displayName: 'Alice Tran',
-      username: 'alice',
+    const admin = {
+      userId: randomUUID(),
+      permissions: new Set(['projects:manage-all']),
+    };
+    const project = await commandBus.execute(
+      new CreateProjectCommand(admin, {
+        key: 'TSHEET',
+        name: 'Timesheet Project',
+        managerId: memberId,
+        budgetHours: 10,
+      }),
+    );
+    expect(project).toMatchObject({
+      budgetMinutes: 600,
+      consumedMinutes: 0,
+      reservedMinutes: 0,
     });
+    await seedEntry(project.id, memberId, 120);
 
     const submitted = await RequestContext.run(
       { requestId, actor: { type: 'user', id: memberId } },
@@ -315,6 +349,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
         commandBus.execute(
           new SubmitTimesheetCommand(
             { userId: memberId, permissions: new Set() },
+            project.id,
             '2026-11-30',
           ),
         ),
@@ -330,8 +365,6 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       kind: 'command',
       'envelope.correlationId': requestId,
     });
-    expect(createCommand?.envelope.data).not.toHaveProperty('scope');
-    expect(createCommand?.envelope.data).not.toHaveProperty('scopeRevision');
     expect(
       await outbox.countDocuments({ 'envelope.correlationId': requestId }),
     ).toBe(2);
@@ -346,8 +379,10 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
         subject: {
           type: 'timesheet',
           id: submitted.id,
-          label: 'Timesheet Alice Tran tuần 2026-11-30',
+          label: 'Timesheet Timesheet Project tuần 2026-11-30',
         },
+        scope: { projectId: project.id, label: 'Timesheet Project' },
+        scopeRevision: 1,
         approvers: [],
       },
     });
@@ -362,14 +397,16 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
         target: {
           type: 'timesheet',
           id: submitted.id,
-          label: 'Timesheet Alice Tran tuần 2026-11-30',
+          label: 'Timesheet Timesheet Project tuần 2026-11-30',
         },
+        scope: { projectId: project.id, label: 'Timesheet Project' },
       },
       data: {
         timesheetId: submitted.id,
-        userId: memberId,
+        projectId: project.id,
+        projectName: 'Timesheet Project',
         weekStart: '2026-11-30',
-        userLabel: 'Alice Tran',
+        submittedBy: memberId,
       },
     });
 
@@ -393,7 +430,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
         subject: {
           type: 'timesheet',
           id: submitted.id,
-          label: 'Timesheet Alice Tran tuần 2026-11-30',
+          label: 'Timesheet Timesheet Project tuần 2026-11-30',
         },
         requestedBy: { type: 'user', id: memberId },
         decidedBy: seniorId,
@@ -425,6 +462,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
         commandBus.execute(
           new SubmitTimesheetCommand(
             { userId: memberId, permissions: new Set() },
+            project.id,
             '2026-11-30',
           ),
         ),
@@ -466,6 +504,10 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       reviewNote: 'Approved',
       version: 4,
     });
+    // Approved hours are consumed in the same transaction (no hold: fallback path).
+    expect(
+      await connection.db!.collection('projects').findOne({ _id: project.id }),
+    ).toMatchObject({ consumedMinutes: 120, reservedMinutes: 0 });
 
     // Duplicate delivery of the exact same event -> processed once, acked, no DLQ.
     await publishDecisionEvent('approved', approveEnvelope);

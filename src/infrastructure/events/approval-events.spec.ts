@@ -31,9 +31,10 @@ describe('resource approval integration events', () => {
     const userId = randomUUID();
     const data = {
       timesheetId: randomUUID(),
-      userId,
+      projectId: randomUUID(),
+      projectName: 'Core Platform',
       weekStart: '2026-11-30',
-      userLabel: 'Alice Nguyen',
+      submittedBy: userId,
     };
     const event = RequestContext.run(
       { requestId, actor: { type: 'user', id: userId } },
@@ -54,8 +55,9 @@ describe('resource approval integration events', () => {
       target: {
         type: 'timesheet',
         id: data.timesheetId,
-        label: 'Timesheet Alice Nguyen tuần 2026-11-30',
+        label: 'Timesheet Core Platform tuần 2026-11-30',
       },
+      scope: { projectId: data.projectId, label: 'Core Platform' },
     });
     expect(findActivityBlockIssues(event.activity)).toEqual([]);
     expect(
@@ -64,10 +66,11 @@ describe('resource approval integration events', () => {
 
     for (const bad of [
       { ...data, timesheetId: 'bad' },
-      { ...data, userId: 'bad' },
+      { ...data, projectId: 'bad' },
+      { ...data, submittedBy: 'bad' },
       { ...data, weekStart: '2026-02-30' },
-      { ...data, userLabel: '   ' },
-      { ...data, userLabel: 'x'.repeat(171) },
+      { ...data, projectName: '   ' },
+      { ...data, projectName: 'x'.repeat(101) },
     ]) {
       expect(
         (await validate(plainToInstance(TimesheetSubmittedData, bad))).length,

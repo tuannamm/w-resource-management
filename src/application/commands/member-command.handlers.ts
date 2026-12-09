@@ -4,6 +4,10 @@ import {
   requireReassignee,
 } from '../../domain/project/project';
 import {
+  allowNonSeniorManagerChecker,
+  type AuthorizationCheckerPort,
+} from '../ports/authorization.ports';
+import {
   noopListViewProjector,
   type ListViewProjector,
 } from '../ports/list-views.ports';
@@ -20,6 +24,7 @@ import {
   fail,
   loadProject,
   requireManager,
+  requireNotSeniorManager,
   saveProject,
 } from '../resource-support';
 import { memberView } from '../resource-view';
@@ -35,8 +40,24 @@ export class AddProjectMemberHandler {
     private readonly uow: TransactionRunner,
     private readonly events: ProjectMemberAddedPublisher,
     private readonly listViews: ListViewProjector = noopListViewProjector,
+    private readonly authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
   ) {}
   async execute({ actor, id, userId, key }: AddProjectMemberCommand) {
+    const candidateProject = await loadProject(this.projects, id, actor);
+    requireManager(actor, candidateProject);
+    requireActive(candidateProject);
+    const idempotentPrior = candidateProject.members.find(
+      (member) => member.userId === userId,
+    );
+    if (
+      !(
+        key &&
+        idempotentPrior?.idempotencyKey === key &&
+        idempotentPrior.addedBy === actor.userId
+      )
+    ) {
+      await requireNotSeniorManager(this.authz, userId);
+    }
     return this.uow.run(async () => {
       const project = await loadProject(this.projects, id, actor);
       requireManager(actor, project);

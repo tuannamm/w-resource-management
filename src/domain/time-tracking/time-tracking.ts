@@ -5,15 +5,36 @@ export { canSeeProject, isParticipant } from '../project/project-access';
 import { DomainError } from '../errors/domain-error';
 
 export type TimesheetStatus = 'draft' | 'submitted' | 'approved' | 'rejected';
+export const ENTRY_STEP_MINUTES = 15;
+export const MAX_ENTRY_MINUTES = 1440;
 export interface ProjectFacts extends ProjectAccess {
   id: string;
+  name: string;
   status: 'active' | 'archived';
+  /** Absent = no budget (unlimited). Immutable once the project exists. */
+  budgetMinutes?: number;
+}
+/** Values an SM review edit replaces or removes; kept for the audit trail. */
+export interface EntrySnapshot {
+  userId: string;
+  taskId: string;
+  workDate: string;
+  durationMinutes: number;
+  note?: string;
+  billable: boolean;
+}
+export interface EntryAdjustment {
+  by: string;
+  at: Date;
+  kind: 'created' | 'updated' | 'deleted';
+  /** Previous values; absent for `created`. */
+  before?: EntrySnapshot;
 }
 export interface TimeEntry {
   id: string;
   userId: string;
   projectId: string;
-  taskId: string | null;
+  taskId: string;
   workDate: string;
   weekStart: string;
   durationMinutes: number;
@@ -23,19 +44,69 @@ export interface TimeEntry {
   idempotencyKey?: string;
   createdAt: Date;
   updatedAt: Date;
+  adjustments?: EntryAdjustment[];
+  /** Set when an SM removed the entry during review; the row stays for the audit trail. */
+  deletedAt?: Date;
+  deletedBy?: string;
+  version?: number;
 }
 export interface Timesheet {
   id: string;
-  userId: string;
+  projectId: string;
   weekStart: string;
   status: TimesheetStatus;
+  /** The project manager who submitted it. */
+  submittedBy?: string;
   submittedAt?: Date;
   reviewedBy?: string;
   reviewedAt?: Date;
   reviewNote?: string;
+  /** Request id of the current approval round, recorded on approval_request.created. */
+  currentApprovalRequestId?: string;
+  /** Durable set of approval request ids already decided for this sheet. */
+  decidedRequestIds?: string[];
+  /** Request id of the budget reservation currently attached (blocks SM edits). */
+  reservationRequestId?: string;
   createdAt: Date;
   updatedAt: Date;
   version: number;
+}
+export type ReservationStatus = 'held' | 'committed' | 'released';
+export interface BudgetReservation {
+  requestId: string;
+  projectId: string;
+  timesheetId: string;
+  minutes: number;
+  status: ReservationStatus;
+  createdAt: Date;
+  expiresAt: Date;
+}
+export interface BudgetSnapshot {
+  projectId: string;
+  budgetMinutes: number | null;
+  consumedMinutes: number;
+  reservedMinutes: number;
+}
+export interface BudgetImpact extends BudgetSnapshot {
+  timesheetId: string;
+  requestedMinutes: number;
+  /** Minutes still free once approved hours and held reservations are counted; null without budget. */
+  remainingMinutes: number | null;
+  shortfallMinutes: number;
+  exceedsBudget: boolean;
+}
+/** Reviewer-added rows are owned by the SM and only SMs may touch them. */
+export function isReviewerAdded(entry: Pick<TimeEntry, 'adjustments'>): boolean {
+  return entry.adjustments?.[0]?.kind === 'created';
+}
+/** Any entry added or adjusted by a senior manager can only be changed or deleted by an SM. */
+export function isReviewedBySm(entry: Pick<TimeEntry, 'adjustments'>): boolean {
+  return (entry.adjustments?.length ?? 0) > 0;
+}
+export function sumMinutes(
+  entries: readonly Pick<TimeEntry, 'durationMinutes'>[],
+): number {
+  return entries.reduce((sum, entry) => sum + entry.durationMinutes, 0);
 }
 const ERROR_MESSAGES = {
   PROJECT_NOT_FOUND: 'Project not found',
@@ -53,6 +124,18 @@ const ERROR_MESSAGES = {
   INVALID_WEEK: 'Week start must be a Monday',
   FUTURE_WORK_DATE: 'Work date cannot be after today',
   FORBIDDEN: 'You are not allowed to perform this action',
+  INVALID_DURATION: 'Duration must be a positive multiple of 15 minutes',
+  TASK_REQUIRED: 'A task is required for every time entry',
+  WORK_DATE_OUTSIDE_WEEK: 'Work date must stay inside the timesheet week',
+  TIMESHEET_NOT_SUBMITTED: 'Timesheet is not waiting for review',
+  TIMESHEET_EMPTY: 'Timesheet has no time entries to submit',
+  BUDGET_RESERVED: 'Timesheet budget is already reserved for approval',
+  NOT_PROJECT_MANAGER: 'Only the project manager can submit a timesheet',
+  REVIEWER_IS_PARTICIPANT:
+    'A project participant cannot review its own timesheet',
+  REVIEWER_ENTRY: 'This entry was added by the reviewer',
+  ENTRY_REVIEWED_BY_SM:
+    'This entry was added or adjusted by a senior manager and can only be edited during review',
 } as const;
 export function fail(code: keyof typeof ERROR_MESSAGES): never {
   throw new DomainError(
@@ -77,6 +160,16 @@ export function requireMonday(date: string): void {
 export function requireRange(from: string, to: string): void {
   if (to < from || to > addDays(from, 30)) fail('VALIDATION_ERROR');
 }
+/** BT-D2: durations are stored in minutes and must be whole quarter hours. */
+export function requireQuarterHours(minutes: number): void {
+  if (
+    !Number.isInteger(minutes) ||
+    minutes < ENTRY_STEP_MINUTES ||
+    minutes > MAX_ENTRY_MINUTES ||
+    minutes % ENTRY_STEP_MINUTES !== 0
+  )
+    fail('INVALID_DURATION');
+}
 export function canReadProjectEntries(
   project: ProjectFacts,
   actor: Actor,
@@ -87,6 +180,20 @@ export function canReadProjectEntries(
     actor.permissions.has('projects:manage-all') ||
     actor.permissions.has('timesheets:read-all')
   );
+}
+/** Who may open a project timesheet: participants, global readers and reviewers. */
+export function canReadProjectTimesheet(
+  project: ProjectFacts,
+  actor: Actor,
+): boolean {
+  return (
+    canReadProjectEntries(project, actor) ||
+    actor.permissions.has('approvals:decide') ||
+    project.members.some((member) => member.userId === actor.userId)
+  );
+}
+export function canReviewTimesheet(actor: Actor): boolean {
+  return actor.permissions.has('approvals:decide');
 }
 export function requireUnlocked(status?: TimesheetStatus): void {
   if (status === 'submitted' || status === 'approved') fail('TIMESHEET_LOCKED');
@@ -100,17 +207,52 @@ export function transition(from: TimesheetStatus, to: TimesheetStatus): void {
   };
   if (!allowed[from].includes(to)) fail('INVALID_TRANSITION');
 }
-export function summarize(weekStart: string, entries: TimeEntry[]) {
+export function summarize(
+  weekStart: string,
+  entries: readonly Pick<TimeEntry, 'workDate' | 'durationMinutes'>[],
+) {
   const dailyMinutes: Record<string, number> = Object.fromEntries(
     Array.from({ length: 7 }, (_, i) => [addDays(weekStart, i), 0]),
   );
   for (const entry of entries)
-    dailyMinutes[entry.workDate] += entry.durationMinutes;
+    if (entry.workDate in dailyMinutes)
+      dailyMinutes[entry.workDate] += entry.durationMinutes;
   return {
     dailyMinutes,
     totalMinutes: Object.values(dailyMinutes).reduce(
       (sum, value) => sum + value,
       0,
     ),
+  };
+}
+export function snapshotOf(entry: TimeEntry): EntrySnapshot {
+  return {
+    userId: entry.userId,
+    taskId: entry.taskId,
+    workDate: entry.workDate,
+    durationMinutes: entry.durationMinutes,
+    ...(entry.note !== undefined ? { note: entry.note } : {}),
+    billable: entry.billable,
+  };
+}
+export function budgetImpact(
+  snapshot: BudgetSnapshot,
+  timesheetId: string,
+  requestedMinutes: number,
+): BudgetImpact {
+  const { budgetMinutes } = snapshot;
+  const used = snapshot.consumedMinutes + snapshot.reservedMinutes;
+  const shortfallMinutes =
+    budgetMinutes === null
+      ? 0
+      : Math.max(0, used + requestedMinutes - budgetMinutes);
+  return {
+    ...snapshot,
+    timesheetId,
+    requestedMinutes,
+    remainingMinutes:
+      budgetMinutes === null ? null : Math.max(0, budgetMinutes - used),
+    shortfallMinutes,
+    exceedsBudget: shortfallMinutes > 0,
   };
 }

@@ -24,6 +24,7 @@ import {
   EVENT_VERSION_HEADER,
   startRabbitMQ,
 } from '@lib-infrastructure/rabbitmq';
+import { allowNonSeniorManagerChecker } from '../src/application/ports/authorization.ports';
 import { AppModule } from '../src/app.module';
 import {
   AddProjectMemberCommand,
@@ -66,6 +67,7 @@ import {
   ListViewsRebuilder,
 } from '../src/infrastructure/persistence/mongoose/list-views/list-views.rebuilder';
 import { RebuildListViewsMigration } from '../src/infrastructure/persistence/mongoose/migrations/rebuild-list-views.migration';
+import { PROJECT_TIMESHEET_MODEL_MIGRATION_ID } from '../src/infrastructure/persistence/mongoose/migrations/reset-project-timesheet-model.migration';
 import {
   LEGACY_PENDING_APPROVALS_MIGRATION_ID,
   RESOURCE_MIGRATIONS_COLLECTION,
@@ -203,7 +205,10 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     await amqpChannel.assertExchange(exchange, 'topic', { durable: true });
 
     app = await NestFactory.create(
-      AppModule.forRoot({ relay: { intervalMs: 60_000 } }),
+      AppModule.forRoot({
+        relay: { intervalMs: 60_000 },
+        authorizationChecker: allowNonSeniorManagerChecker,
+      }),
       { logger: false, abortOnError: false },
     );
     await app.init();
@@ -1060,6 +1065,11 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       updatedAt: now,
     });
 
+    // The wipe migration is covered by its own suite; here its marker is already set.
+    await freshConn.db!.collection(RESOURCE_MIGRATIONS_COLLECTION).insertOne({
+      _id: PROJECT_TIMESHEET_MODEL_MIGRATION_ID,
+      appliedAt: new Date(),
+    } as any);
     const prevMongoUri = process.env.MONGODB_URI;
     process.env.MONGODB_URI = freshUri.toString();
     const bootRegistry = await startFakeRegistry();
@@ -1076,6 +1086,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
           RABBITMQ_EXCHANGE: `pm.events.rv2boot.${randomUUID().slice(0, 8)}`,
         },
         relay: { intervalMs: 60_000 },
+        authorizationChecker: allowNonSeniorManagerChecker,
       }),
       { logger: false, abortOnError: false },
     );

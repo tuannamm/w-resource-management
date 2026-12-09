@@ -1,4 +1,4 @@
-import { Inject } from '@nestjs/common';
+import { Inject, Optional } from '@nestjs/common';
 import { CommandHandler, EventBus, QueryHandler } from '@nestjs/cqrs';
 import { CommandBus } from '@lib-infrastructure/events';
 import {
@@ -50,6 +50,10 @@ import {
   DeleteTaskCommand,
   UpdateTaskCommand,
 } from '../../application/commands/task.commands';
+import {
+  allowNonSeniorManagerChecker,
+  type AuthorizationCheckerPort,
+} from '../../application/ports/authorization.ports';
 import type {
   ListViewProjector,
   ProjectListViewReader,
@@ -82,6 +86,7 @@ import {
   ListTasksQuery,
 } from '../../application/queries/task.queries';
 import {
+  AUTHORIZATION_CHECKER,
   LIST_VIEW_PROJECTOR,
   PROJECT_LIST_VIEW_READER,
   PROJECT_REPOSITORY,
@@ -112,8 +117,11 @@ export class NestCreateProjectHandler extends CreateProjectHandler {
     @Inject(RESOURCE_IDS) ids: IdGenerator,
     uow: UnitOfWork,
     @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
+    @Optional()
+    @Inject(AUTHORIZATION_CHECKER)
+    authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
   ) {
-    super(projects, clock, ids, uow, listViews);
+    super(projects, clock, ids, uow, listViews, authz);
   }
 }
 @CommandHandler(UpdateProjectCommand)
@@ -169,6 +177,9 @@ export class NestSetProjectManagerHandler extends SetProjectManagerHandler {
     eventBus: EventBus,
     commandBus: CommandBus,
     @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
+    @Optional()
+    @Inject(AUTHORIZATION_CHECKER)
+    authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
   ) {
     super(
       projects,
@@ -187,6 +198,7 @@ export class NestSetProjectManagerHandler extends SetProjectManagerHandler {
         },
       },
       listViews,
+      authz,
     );
   }
 }
@@ -204,6 +216,9 @@ export class NestAddProjectMemberHandler extends AddProjectMemberHandler {
     uow: UnitOfWork,
     eventBus: EventBus,
     @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
+    @Optional()
+    @Inject(AUTHORIZATION_CHECKER)
+    authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
   ) {
     super(
       projects,
@@ -215,6 +230,7 @@ export class NestAddProjectMemberHandler extends AddProjectMemberHandler {
         },
       },
       listViews,
+      authz,
     );
   }
 }

@@ -4,19 +4,19 @@ import {
   FakeClock,
   FakeFacts,
   FakeIds,
+  FakeBudget,
   FakeRepository,
-  FakeUserLabels,
 } from '../../../application/time-tracking/fakes.spec';
 import {
   CreateTimeEntryCommand,
   UpdateTimeEntryCommand,
   SubmitTimesheetCommand,
 } from '../../../application/time-tracking/time-tracking.commands';
-import { GetMyTimesheetQuery } from '../../../application/time-tracking/time-tracking.queries';
+import { GetProjectWeekQuery } from '../../../application/time-tracking/time-tracking.queries';
 import {
   NestCreateTimeEntryHandler,
   NestUpdateTimeEntryHandler,
-  NestGetMyTimesheetHandler,
+  NestGetProjectWeekHandler,
   NestSubmitTimesheetHandler,
 } from './handlers';
 import { rpcError as timeTrackingRpcError } from '../filters/resource-error.filter';
@@ -24,14 +24,16 @@ import { Test } from '@nestjs/testing';
 import { CommandBus, CqrsModule, EventBus } from '@nestjs/cqrs';
 import { UnitOfWork } from '@lib-infrastructure/database';
 import {
+  ApprovalRevisionPort,
+  BudgetRepository,
   Clock,
   IdGenerator,
   ProjectFactsPort,
   TimeTrackingRepository,
-  UserLabelReaderPort,
 } from '../../../application/time-tracking/ports';
 import { TimesheetSubmittedEvent } from '../../../infrastructure/events/timesheet-submitted.event';
 import { TIME_TRACKING_HANDLERS } from './handlers';
+import { ConfigService } from '@nestjs/config';
 import { DomainError } from '../../../domain/errors/domain-error';
 it('Nest adapters inherit application behavior and receive ports directly', async () => {
   const previous = process.env.SERVICE_NAME;
@@ -41,8 +43,6 @@ it('Nest adapters inherit application behavior and receive ports directly', asyn
     const facts = new FakeFacts();
     const clock = new FakeClock();
     const ids = new FakeIds();
-    const userLabels = new FakeUserLabels();
-    userLabels.labels.set('owner', 'Owner Name');
     const published: unknown[] = [];
     let active = false;
     const uow = {
@@ -64,37 +64,47 @@ it('Nest adapters inherit application behavior and receive ports directly', asyn
       },
     } as unknown as EventBus;
     const actor = { userId: 'owner', permissions: new Set<string>() };
+    const pm = { userId: 'pm', permissions: new Set<string>() };
     const created = await new NestCreateTimeEntryHandler(
       repo,
       facts,
       clock,
       ids,
+      uow,
     ).execute(
       new CreateTimeEntryCommand(actor, {
         projectId: 'project',
+        taskId: 'task',
         workDate: '2026-11-30',
-        durationMinutes: 42,
+        durationMinutes: 45,
       }),
     );
     expect(
-      await new NestUpdateTimeEntryHandler(repo, facts, clock).execute(
+      await new NestUpdateTimeEntryHandler(
+        repo,
+        facts,
+        clock,
+        ids,
+        uow,
+      ).execute(
         new UpdateTimeEntryCommand(actor, created.id, { note: 'done' }),
       ),
-    ).toMatchObject({ durationMinutes: 42, note: 'done' });
+    ).toMatchObject({ durationMinutes: 45, note: 'done' });
     expect(
-      await new NestGetMyTimesheetHandler(repo).execute(
-        new GetMyTimesheetQuery(actor, '2026-11-30'),
+      await new NestGetProjectWeekHandler(repo, facts).execute(
+        new GetProjectWeekQuery(actor, 'project', '2026-11-30'),
       ),
-    ).toMatchObject({ totalMinutes: 42 });
+    ).toMatchObject({ totalMinutes: 45 });
     const sheet = await new NestSubmitTimesheetHandler(
       repo,
+      facts,
       clock,
       ids,
       uow,
-      userLabels,
+      { nextApprovalRevision: async () => 7 },
       eventBus,
       { send } as unknown as OutgoingCommandBus,
-    ).execute(new SubmitTimesheetCommand(actor, '2026-11-30'));
+    ).execute(new SubmitTimesheetCommand(pm, 'project', '2026-11-30'));
     expect(sheet).toMatchObject({ status: 'submitted', version: 1 });
     expect(published).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(1);
@@ -105,16 +115,19 @@ it('Nest adapters inherit application behavior and receive ports directly', asyn
       subject: {
         type: 'timesheet',
         id: sheet.id,
-        label: 'Timesheet Owner Name tuần 2026-11-30',
+        label: 'Timesheet Project tuần 2026-11-30',
       },
+      scope: { projectId: 'project', label: 'Project' },
+      scopeRevision: 7,
       approvers: [],
     });
     expect(published[0]).toBeInstanceOf(TimesheetSubmittedEvent);
     expect((published[0] as TimesheetSubmittedEvent).data).toEqual({
       timesheetId: sheet.id,
-      userId: 'owner',
+      projectId: 'project',
+      projectName: 'Project',
       weekStart: '2026-11-30',
-      userLabel: 'Owner Name',
+      submittedBy: 'pm',
     });
   } finally {
     if (previous === undefined) delete process.env.SERVICE_NAME;
@@ -129,6 +142,10 @@ it.each([
   ['TIMESHEET_LOCKED', 409],
   ['DAILY_LIMIT_EXCEEDED', 409],
   ['INVALID_WEEK', 400],
+  ['TIMESHEET_NOT_SUBMITTED', 409],
+  ['NOT_PROJECT_MANAGER', 403],
+  ['ENTRY_REVIEWED_BY_SM', 403],
+  ['INVALID_DURATION', 400],
 ])('maps %s to %s', (code, statusCode) => {
   expect(
     timeTrackingRpcError(
@@ -148,7 +165,12 @@ it('registers inherited execute methods on the Nest command bus with port tokens
       { provide: ProjectFactsPort, useValue: new FakeFacts() },
       { provide: Clock, useValue: new FakeClock() },
       { provide: IdGenerator, useValue: new FakeIds() },
-      { provide: UserLabelReaderPort, useValue: new FakeUserLabels() },
+      { provide: BudgetRepository, useValue: new FakeBudget() },
+      {
+        provide: ApprovalRevisionPort,
+        useValue: { nextApprovalRevision: async () => 1 },
+      },
+      { provide: ConfigService, useValue: { get: () => undefined } },
       {
         provide: UnitOfWork,
         useValue: { run: <T>(fn: () => Promise<T>) => fn() },
@@ -157,19 +179,17 @@ it('registers inherited execute methods on the Nest command bus with port tokens
   }).compile();
   await module.init();
   try {
-    const result = await module
-      .get(CommandBus)
-      .execute(
-        new SubmitTimesheetCommand(
-          { userId: 'owner', permissions: new Set() },
-          '2026-11-30',
+    await expect(
+      module
+        .get(CommandBus)
+        .execute(
+          new SubmitTimesheetCommand(
+            { userId: 'pm', permissions: new Set() },
+            'project',
+            '2026-11-30',
+          ),
         ),
-      );
-    expect(result).toMatchObject({
-      status: 'submitted',
-      totalMinutes: 0,
-      version: 1,
-    });
+    ).rejects.toMatchObject({ code: 'TIMESHEET_EMPTY' });
   } finally {
     await module.close();
     if (previous === undefined) delete process.env.SERVICE_NAME;

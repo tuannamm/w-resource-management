@@ -1,4 +1,8 @@
 import {
+  ApprovalRequestStatusPort,
+  type ApprovalRequestStatus,
+  BudgetRepository,
+  type ReserveOutcome,
   Clock,
   IdGenerator,
   ProjectFactsPort,
@@ -11,6 +15,9 @@ import {
 } from './ports';
 import {
   fail,
+  type BudgetReservation,
+  type BudgetSnapshot,
+  type EntryAdjustment,
   type ProjectFacts,
   type TimeEntry,
   type Timesheet,
@@ -18,9 +25,9 @@ import {
 export class FakeRepository extends TimeTrackingRepository {
   entryRows = new Map<string, TimeEntry>();
   sheetRows = new Map<string, Timesheet>();
-  async entry(id: string, userId: string) {
+  async entry(id: string) {
     const row = this.entryRows.get(id);
-    return row?.userId === userId ? row : null;
+    return row && !row.deletedAt ? row : null;
   }
   async entries(filter: EntryFilter) {
     return [...this.entryRows.values()]
@@ -28,6 +35,7 @@ export class FakeRepository extends TimeTrackingRepository {
         (row) =>
           (!filter.userId || row.userId === filter.userId) &&
           (!filter.projectId || row.projectId === filter.projectId) &&
+          (filter.includeDeleted || !row.deletedAt) &&
           row.workDate >= filter.from &&
           row.workDate <= filter.to,
       )
@@ -88,7 +96,10 @@ export class FakeRepository extends TimeTrackingRepository {
   async idempotentEntry(userId: string, key: string) {
     return (
       [...this.entryRows.values()].find(
-        (row) => row.createdBy === userId && row.idempotencyKey === key,
+        (row) =>
+          row.createdBy === userId &&
+          row.idempotencyKey === key &&
+          !row.deletedAt,
       ) ?? null
     );
   }
@@ -96,16 +107,67 @@ export class FakeRepository extends TimeTrackingRepository {
     this.entryRows.set(entry.id, entry);
     return entry;
   }
-  async updateEntry(entry: TimeEntry) {
-    this.entryRows.set(entry.id, entry);
+  async updateEntry(
+    entry: TimeEntry,
+    expectedVersion?: number,
+    appendAdjustment?: EntryAdjustment,
+  ) {
+    const current = this.entryRows.get(entry.id);
+    if (!current || current.deletedAt) fail('TIME_ENTRY_NOT_FOUND');
+    if (
+      expectedVersion !== undefined &&
+      (current.version ?? 1) !== expectedVersion
+    ) {
+      fail('CONCURRENT_UPDATE');
+    }
+    const nextAdjustments = appendAdjustment
+      ? [...(current.adjustments ?? []), appendAdjustment]
+      : expectedVersion !== undefined
+        ? current.adjustments
+        : entry.adjustments;
+    this.entryRows.set(entry.id, {
+      ...entry,
+      ...(nextAdjustments !== undefined ? { adjustments: nextAdjustments } : {}),
+    });
   }
-  async deleteEntry(id: string) {
+  async deleteEntry(id: string, userId: string, expectedVersion?: number) {
+    const current = this.entryRows.get(id);
+    if (!current || current.deletedAt || current.userId !== userId)
+      fail('TIME_ENTRY_NOT_FOUND');
+    if ((current.adjustments?.length ?? 0) > 0) fail('CONCURRENT_UPDATE');
+    if (
+      expectedVersion !== undefined &&
+      (current.version ?? 1) !== expectedVersion
+    )
+      fail('CONCURRENT_UPDATE');
     this.entryRows.delete(id);
   }
-  async sheetForWeek(userId: string, weekStart: string) {
+  async lockWeekForMemberWrite(
+    projectId: string,
+    weekStart: string,
+    now: Date,
+    newSheetId: string,
+  ) {
+    const existing = await this.sheetForWeek(projectId, weekStart);
+    if (existing) {
+      if (existing.status === 'submitted' || existing.status === 'approved')
+        fail('TIMESHEET_LOCKED');
+      return;
+    }
+    this.sheetRows.set(newSheetId, {
+      id: newSheetId,
+      projectId,
+      weekStart,
+      status: 'draft',
+      createdAt: now,
+      updatedAt: now,
+      version: 0,
+    });
+  }
+  async sheetForWeek(projectId: string, weekStart: string) {
     return (
       [...this.sheetRows.values()].find(
-        (row) => row.userId === userId && row.weekStart === weekStart,
+        (row) => row.projectId === projectId && row.weekStart === weekStart,
       ) ?? null
     );
   }
@@ -116,7 +178,8 @@ export class FakeRepository extends TimeTrackingRepository {
     const limit = filter.limit ?? 10;
     const rows = [...this.sheetRows.values()].filter(
       (row) =>
-        (!filter.userId || row.userId === filter.userId) &&
+        row.projectId === filter.projectId &&
+        !(row.status === 'draft' && row.version === 0) &&
         (!filter.weekStart || row.weekStart === filter.weekStart) &&
         (!filter.status || row.status === filter.status),
     );
@@ -133,14 +196,128 @@ export class FakeRepository extends TimeTrackingRepository {
     };
   }
   async saveSheet(sheet: Timesheet, expected: number) {
-    const old = await this.sheetForWeek(sheet.userId, sheet.weekStart);
+    const old = await this.sheetForWeek(sheet.projectId, sheet.weekStart);
     if ((old?.version ?? 0) !== expected) fail('CONCURRENT_UPDATE');
     this.sheetRows.set(sheet.id, sheet);
+  }
+  async attachApprovalRequest(sheetId: string, requestId: string) {
+    const row = this.sheetRows.get(sheetId);
+    if (
+      !row ||
+      row.status !== 'submitted' ||
+      row.decidedRequestIds?.includes(requestId) ||
+      (row.currentApprovalRequestId && row.currentApprovalRequestId !== requestId)
+    )
+      return false;
+    this.sheetRows.set(sheetId, { ...row, currentApprovalRequestId: requestId });
+    return true;
+  }
+  async lockSheetForEdit(sheetId: string) {
+    const row = this.sheetRows.get(sheetId);
+    return row?.status === 'submitted' && !row.reservationRequestId;
+  }
+  async attachReservation(sheetId: string, requestId: string) {
+    const row = this.sheetRows.get(sheetId);
+    if (
+      row?.status !== 'submitted' ||
+      row.decidedRequestIds?.includes(requestId) ||
+      (row.currentApprovalRequestId && row.currentApprovalRequestId !== requestId) ||
+      (row.reservationRequestId && row.reservationRequestId !== requestId)
+    )
+      return false;
+    this.sheetRows.set(sheetId, { ...row, reservationRequestId: requestId });
+    return true;
+  }
+  async clearReservation(sheetId: string, requestId: string) {
+    const row = this.sheetRows.get(sheetId);
+    if (row?.reservationRequestId !== requestId) return;
+    const { reservationRequestId: _drop, ...rest } = row;
+    this.sheetRows.set(sheetId, rest);
+  }
+}
+/** In-memory budget with the same arithmetic as the Mongo repository. */
+export class FakeBudget extends BudgetRepository {
+  snapshots = new Map<string, BudgetSnapshot>();
+  rows = new Map<string, BudgetReservation>();
+  setProject(projectId: string, budgetMinutes: number | null) {
+    this.snapshots.set(projectId, {
+      projectId,
+      budgetMinutes,
+      consumedMinutes: 0,
+      reservedMinutes: 0,
+    });
+  }
+  async snapshot(projectId: string) {
+    return this.snapshots.get(projectId) ?? null;
+  }
+  async reservation(requestId: string) {
+    return this.rows.get(requestId) ?? null;
+  }
+  async reserve(reservation: BudgetReservation): Promise<ReserveOutcome> {
+    const existing = this.rows.get(reservation.requestId);
+    if (existing && existing.status !== 'released')
+      return { ok: true, reservation: existing };
+    const snap = this.snapshots.get(reservation.projectId)!;
+    const used = snap.consumedMinutes + snap.reservedMinutes;
+    if (
+      snap.budgetMinutes !== null &&
+      used + reservation.minutes > snap.budgetMinutes
+    )
+      return { ok: false, snapshot: { ...snap } };
+    snap.reservedMinutes += reservation.minutes;
+    const held = { ...reservation, status: 'held' as const };
+    this.rows.set(held.requestId, held);
+    return { ok: true, reservation: held };
+  }
+  private settle(requestId: string, to: 'committed' | 'released') {
+    const row = this.rows.get(requestId);
+    if (!row || row.status !== 'held') return null;
+    const snap = this.snapshots.get(row.projectId)!;
+    snap.reservedMinutes -= row.minutes;
+    if (to === 'committed') snap.consumedMinutes += row.minutes;
+    const next = { ...row, status: to };
+    this.rows.set(requestId, next);
+    return next;
+  }
+  async commit(requestId: string) {
+    return this.settle(requestId, 'committed');
+  }
+  async release(requestId: string) {
+    return this.settle(requestId, 'released');
+  }
+  async commitWithoutHold(reservation: BudgetReservation) {
+    this.snapshots.get(reservation.projectId)!.consumedMinutes +=
+      reservation.minutes;
+    this.rows.set(reservation.requestId, {
+      ...reservation,
+      status: 'committed',
+    });
+  }
+  async heldForTimesheet(timesheetId: string) {
+    return [...this.rows.values()].filter(
+      (row) => row.timesheetId === timesheetId && row.status === 'held',
+    );
+  }
+  async expiredHeld(now: Date, limit: number, skip = 0) {
+    return [...this.rows.values()]
+      .filter((row) => row.status === 'held' && row.expiresAt < now)
+      .slice(skip, skip + limit)
+      .map((row) => row.requestId);
+  }
+}
+export class FakeApprovalStatus extends ApprovalRequestStatusPort {
+  defaultStatus: ApprovalRequestStatus = 'rejected';
+  statuses = new Map<string, ApprovalRequestStatus>();
+  failWith?: Error;
+  async status(requestId: string): Promise<ApprovalRequestStatus> {
+    if (this.failWith) throw this.failWith;
+    return this.statuses.get(requestId) ?? this.defaultStatus;
   }
 }
 export class FakeFacts extends ProjectFactsPort {
   value: ProjectFacts | null = {
     id: 'project',
+    name: 'Project',
     status: 'active',
     managerId: 'pm',
     members: [{ userId: 'owner' }],

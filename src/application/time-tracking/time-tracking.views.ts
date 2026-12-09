@@ -1,6 +1,7 @@
 import {
   addDays,
   summarize,
+  type BudgetImpact,
   type TimeEntry,
   type Timesheet,
 } from '../../domain/time-tracking/time-tracking';
@@ -19,36 +20,62 @@ export function entryView(entry: TimeEntry) {
     updatedAt: entry.updatedAt.toISOString(),
   };
 }
+/** Review detail: also shows who changed the row and what it held before. */
+export function auditEntryView(entry: TimeEntry) {
+  return {
+    ...entryView(entry),
+    ...(entry.deletedAt
+      ? {
+          deletedAt: entry.deletedAt.toISOString(),
+          ...(entry.deletedBy ? { deletedBy: entry.deletedBy } : {}),
+        }
+      : {}),
+    adjustments: (entry.adjustments ?? []).map((adjustment) => ({
+      by: adjustment.by,
+      at: adjustment.at.toISOString(),
+      kind: adjustment.kind,
+      ...(adjustment.before ? { before: adjustment.before } : {}),
+    })),
+  };
+}
+export function budgetImpactView(impact: BudgetImpact) {
+  return { ...impact };
+}
 export async function timesheetView(
   repository: TimeTrackingRepository,
   sheet: Timesheet | null,
-  userId: string,
+  projectId: string,
   weekStart: string,
   withEntries: boolean,
 ) {
   const entries = await repository.entries({
-    userId,
+    projectId,
     from: weekStart,
     to: addDays(weekStart, 6),
+    includeDeleted: withEntries,
   });
+  const live = entries.filter((entry) => !entry.deletedAt);
+  const visible =
+    sheet && !(sheet.status === 'draft' && sheet.version === 0) ? sheet : null;
   return {
-    id: sheet?.id ?? null,
-    userId,
+    id: visible?.id ?? null,
+    projectId,
     weekStart,
     weekEnd: addDays(weekStart, 6),
-    status: sheet?.status ?? 'draft',
-    ...(sheet?.submittedAt
-      ? { submittedAt: sheet.submittedAt.toISOString() }
+    status: visible?.status ?? 'draft',
+    ...(visible?.submittedBy ? { submittedBy: visible.submittedBy } : {}),
+    ...(visible?.submittedAt
+      ? { submittedAt: visible.submittedAt.toISOString() }
       : {}),
-    ...(sheet?.reviewedBy ? { reviewedBy: sheet.reviewedBy } : {}),
-    ...(sheet?.reviewedAt
-      ? { reviewedAt: sheet.reviewedAt.toISOString() }
+    ...(visible?.reviewedBy ? { reviewedBy: visible.reviewedBy } : {}),
+    ...(visible?.reviewedAt
+      ? { reviewedAt: visible.reviewedAt.toISOString() }
       : {}),
-    ...(sheet?.reviewNote !== undefined
-      ? { reviewNote: sheet.reviewNote }
+    ...(visible?.reviewNote !== undefined
+      ? { reviewNote: visible.reviewNote }
       : {}),
-    ...summarize(weekStart, entries),
-    ...(withEntries ? { entries: entries.map(entryView) } : {}),
-    version: sheet?.version ?? 0,
+    ...summarize(weekStart, live),
+    ...(withEntries ? { entries: entries.map(auditEntryView) } : {}),
+    version: visible?.version ?? 0,
   };
 }

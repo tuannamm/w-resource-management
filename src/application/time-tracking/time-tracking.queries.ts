@@ -19,15 +19,29 @@ export class ListProjectTimeEntriesQuery {
     readonly page: PageRequest = {},
   ) {}
 }
-export class GetMyTimesheetQuery {
+/** The project's week as a timesheet view; a week never submitted reads as a draft. */
+export class GetProjectWeekQuery {
   constructor(
     readonly actor: Actor,
+    readonly projectId: string,
     readonly weekStart: string,
   ) {}
 }
 export class GetTimesheetQuery {
-  constructor(readonly id: string) {}
+  constructor(
+    readonly actor: Actor,
+    readonly id: string,
+  ) {}
 }
-export class ListTimesheetsQuery {
-  constructor(readonly filter: SheetFilter) {}
+export class GetBudgetImpactQuery {
+  constructor(
+    readonly actor: Actor,
+    readonly id: string,
+  ) {}
+}
+export class ListProjectTimesheetsQuery {
+  constructor(
+    readonly actor: Actor,
+    readonly filter: SheetFilter,
+  ) {}
 }

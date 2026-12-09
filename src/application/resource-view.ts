@@ -14,6 +14,9 @@ export function projectView(project: Project, actor: Actor) {
   } = project;
   return {
     ...rest,
+    budgetMinutes: project.budgetMinutes ?? null,
+    consumedMinutes: project.consumedMinutes ?? 0,
+    reservedMinutes: project.reservedMinutes ?? 0,
     memberCount: projectParticipantIds(project).length,
     myRole:
       actor.userId === project.managerId

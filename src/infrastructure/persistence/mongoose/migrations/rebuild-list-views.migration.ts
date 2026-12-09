@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import type { DatabaseConnection } from '@lib-infrastructure/database';
 import {
   LIST_VIEWS_REBUILD_MIGRATION_ID,
@@ -25,7 +25,7 @@ export interface RebuildListViewsMigrationResult {
  * and continue serving without crashing.
  */
 @Injectable()
-export class RebuildListViewsMigration implements OnModuleInit {
+export class RebuildListViewsMigration {
   private readonly logger = new Logger(RebuildListViewsMigration.name);
 
   constructor(
@@ -34,10 +34,6 @@ export class RebuildListViewsMigration implements OnModuleInit {
     private readonly clock: MigrationClock = { now: () => new Date() },
     private readonly prerequisite?: { run(): Promise<unknown> },
   ) {}
-
-  async onModuleInit(): Promise<void> {
-    await this.run();
-  }
 
   async run(): Promise<RebuildListViewsMigrationResult> {
     if (this.prerequisite) {

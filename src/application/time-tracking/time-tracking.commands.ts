@@ -20,9 +20,42 @@ export class DeleteTimeEntryCommand {
     readonly id: string,
   ) {}
 }
+/** The project manager submits the project's timesheet for one week. */
 export class SubmitTimesheetCommand {
   constructor(
     readonly actor: Actor,
+    readonly projectId: string,
     readonly weekStart: string,
+  ) {}
+}
+/** An SM adds an entry (owned by the SM) while reviewing a submitted timesheet. */
+export class ReviewAddEntryCommand {
+  constructor(
+    readonly actor: Actor,
+    readonly timesheetId: string,
+    readonly input: Omit<EntryInput, 'projectId'>,
+  ) {}
+}
+export class ReviewUpdateEntryCommand {
+  constructor(
+    readonly actor: Actor,
+    readonly timesheetId: string,
+    readonly entryId: string,
+    readonly patch: EntryPatch,
+  ) {}
+}
+export class ReviewDeleteEntryCommand {
+  constructor(
+    readonly actor: Actor,
+    readonly timesheetId: string,
+    readonly entryId: string,
+  ) {}
+}
+/** Service-to-service pre-approval check; the caller is a system actor, not a user. */
+export class ReserveBudgetCommand {
+  constructor(
+    readonly requestId: string,
+    readonly timesheetId: string,
+    readonly deciderId: string,
   ) {}
 }

@@ -21,7 +21,12 @@ describe('resource RPC errors', () => {
     );
   });
 
-  it.each(['INVALID_TRANSITION', 'MEMBER_HAS_TASKS', 'APPROVAL_PENDING'])(
+  it.each([
+    'INVALID_TRANSITION',
+    'MEMBER_HAS_TASKS',
+    'APPROVAL_PENDING',
+    'SENIOR_MANAGER_NOT_ALLOWED',
+  ])(
     'maps %s to 409',
     (code) => {
       expect(rpcError(new DomainError(code, 'Conflict'))).toEqual({

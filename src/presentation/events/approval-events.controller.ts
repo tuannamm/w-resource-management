@@ -1,4 +1,4 @@
-import { Controller, Inject } from '@nestjs/common';
+import { Controller, Inject, Optional } from '@nestjs/common';
 import { Payload } from '@nestjs/microservices';
 import {
   ConsumedEvent,
@@ -19,6 +19,7 @@ import {
   noopListViewProjector,
   type ListViewProjector,
 } from '../../application/ports/list-views.ports';
+import { TimeTrackingRepository } from '../../application/time-tracking/ports';
 import { LIST_VIEW_PROJECTOR } from '../../bootstrap/tokens';
 
 export const MAX_APPROVAL_NOTE_LENGTH = 1000;
@@ -94,6 +95,9 @@ export class ApprovalEventsController {
     private readonly decisions: ApplyApprovalDecisionHandler,
     @Inject(LIST_VIEW_PROJECTOR)
     private readonly listViews: ListViewProjector = noopListViewProjector,
+    @Optional()
+    @Inject(TimeTrackingRepository)
+    private readonly timeTracking?: TimeTrackingRepository,
   ) {}
 
   @ConsumedEvent({
@@ -110,6 +114,12 @@ export class ApprovalEventsController {
       subjectType: event.data.subject.type,
       subjectId: event.data.subject.id,
     });
+    if (event.data.subject.type === 'timesheet' && this.timeTracking) {
+      await this.timeTracking.attachApprovalRequest(
+        event.data.subject.id,
+        event.data.requestId,
+      );
+    }
   }
 
   @ConsumedEvent({

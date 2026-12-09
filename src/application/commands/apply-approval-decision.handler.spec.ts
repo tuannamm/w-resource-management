@@ -1,6 +1,5 @@
 import type { Project } from '../../domain/project/project';
 import type { Task } from '../../domain/task/task';
-import type { Timesheet } from '../../domain/time-tracking/time-tracking';
 import { noopListViewProjector } from '../ports/list-views.ports';
 import type {
   ProjectRepository,
@@ -8,7 +7,7 @@ import type {
 } from '../ports/resource.ports';
 import type { TaskCompletedData } from '../ports/task-completion.ports';
 import type { TaskListViewRecord } from '../read-models/list-views.types';
-import { FakeClock, FakeRepository } from '../time-tracking/fakes.spec';
+import { FakeBudget, FakeClock, FakeRepository } from '../time-tracking/fakes.spec';
 import { ApplyApprovalDecisionHandler } from './apply-approval-decision.handler';
 
 const nowIso = '2026-12-08T10:00:00.000Z';
@@ -82,17 +81,20 @@ function setup() {
     deletedAt: null,
   });
 
-  timeTracking.sheetRows.set('ts-1', {
+    timeTracking.sheetRows.set('ts-1', {
     id: 'ts-1',
-    userId: 'mem-1',
+    projectId: 'proj-1',
     weekStart: '2026-11-30',
     status: 'submitted',
     submittedAt: new Date('2026-12-07T09:00:00.000Z'),
     createdAt: new Date('2026-12-07T09:00:00.000Z'),
     updatedAt: new Date('2026-12-07T09:00:00.000Z'),
     version: 1,
-  } as Timesheet);
+  });
 
+  const warnings: string[] = [];
+  const budget = new FakeBudget();
+  budget.setProject('proj-1', 120);
   const taskViews = new Map<string, TaskListViewRecord>();
   const handler = new ApplyApprovalDecisionHandler(
     projectRepo,
@@ -107,9 +109,11 @@ function setup() {
     new FakeClock(),
     noopListViewProjector,
     { findById: async (id) => taskViews.get(id) ?? null },
+    budget,
+    { warn: (msg) => warnings.push(msg) },
   );
 
-  return { handler, projects, tasks, timeTracking, completedEvents, taskViews };
+  return { handler, projects, tasks, timeTracking, completedEvents, taskViews, budget, warnings };
 }
 
 describe('ApplyApprovalDecisionHandler', () => {
@@ -418,4 +422,102 @@ describe('ApplyApprovalDecisionHandler', () => {
       );
     },
   );
+
+  it('B3: ignores stale or mismatched timesheet requestIds while applying matching currentApprovalRequestId', async () => {
+    const { handler, timeTracking } = setup();
+    timeTracking.sheetRows.set('ts-1', {
+      ...timeTracking.sheetRows.get('ts-1')!,
+      currentApprovalRequestId: 'req-round-2',
+      decidedRequestIds: ['req-round-1'],
+    });
+    await expect(
+      handler.execute({
+        decision: 'rejected',
+        requestId: 'req-round-1',
+        subject: { type: 'timesheet', id: 'ts-1' },
+        decidedBy: 'senior-1',
+        occurredAt: decidedAtIso,
+        note: 'stale replay',
+      }),
+    ).resolves.toBe('ignored');
+    await expect(
+      handler.execute({
+        decision: 'approved',
+        requestId: 'req-other',
+        subject: { type: 'timesheet', id: 'ts-1' },
+        decidedBy: 'senior-1',
+        occurredAt: decidedAtIso,
+      }),
+    ).resolves.toBe('ignored');
+    expect(timeTracking.sheetRows.get('ts-1')?.status).toBe('submitted');
+
+    await expect(
+      handler.execute({
+        decision: 'approved',
+        requestId: 'req-round-2',
+        subject: { type: 'timesheet', id: 'ts-1' },
+        decidedBy: 'senior-1',
+        occurredAt: decidedAtIso,
+      }),
+    ).resolves.toBe('applied');
+    expect(timeTracking.sheetRows.get('ts-1')?.decidedRequestIds).toEqual([
+      'req-round-1',
+      'req-round-2',
+    ]);
+  });
+
+  it('B1: refuses unchecked consume when a released hold exceeds remaining budget, and logs safe warning when no hold ever existed', async () => {
+    const { handler, timeTracking, budget, warnings } = setup();
+    timeTracking.entryRows.set('e-1', {
+      id: 'e-1',
+      userId: 'mem-1',
+      createdBy: 'mem-1',
+      projectId: 'proj-1',
+      taskId: 'task-1',
+      workDate: '2026-11-30',
+      weekStart: '2026-11-30',
+      durationMinutes: 120,
+      billable: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    budget.snapshots.get('proj-1')!.reservedMinutes = 60;
+    budget.rows.set('req-released', {
+      requestId: 'req-released',
+      projectId: 'proj-1',
+      timesheetId: 'ts-1',
+      minutes: 120,
+      status: 'released',
+      createdAt: new Date(),
+      expiresAt: new Date(),
+    });
+    await expect(
+      handler.execute({
+        decision: 'approved',
+        requestId: 'req-released',
+        subject: { type: 'timesheet', id: 'ts-1' },
+        decidedBy: 'senior-1',
+        occurredAt: decidedAtIso,
+        note: 'secret user note',
+      }),
+    ).resolves.toBe('ignored');
+    expect(timeTracking.sheetRows.get('ts-1')?.status).toBe('submitted');
+    expect(budget.snapshots.get('proj-1')?.consumedMinutes).toBe(0);
+    expect(warnings[0]).not.toContain('secret user note');
+
+    // No-hold fallback (precheck not configured) still approves and warns safely.
+    await expect(
+      handler.execute({
+        decision: 'approved',
+        requestId: 'req-nohold',
+        subject: { type: 'timesheet', id: 'ts-1' },
+        decidedBy: 'senior-1',
+        occurredAt: decidedAtIso,
+        note: 'another secret note',
+      }),
+    ).resolves.toBe('applied');
+    expect(budget.snapshots.get('proj-1')?.consumedMinutes).toBe(120);
+    expect(warnings[1]).toContain('pre-check not configured');
+    expect(warnings[1]).not.toContain('another secret note');
+  });
 });

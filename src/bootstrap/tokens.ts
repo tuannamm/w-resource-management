@@ -5,3 +5,4 @@ export const TASK_LIST_VIEW_READER = Symbol('TASK_LIST_VIEW_READER');
 export const LIST_VIEW_PROJECTOR = Symbol('LIST_VIEW_PROJECTOR');
 export const RESOURCE_CLOCK = Symbol('RESOURCE_CLOCK');
 export const RESOURCE_IDS = Symbol('RESOURCE_IDS');
+export const AUTHORIZATION_CHECKER = Symbol('AUTHORIZATION_CHECKER');

@@ -19,6 +19,10 @@ export interface ProjectListViewRecord {
   memberCount: number;
   participantIds: string[];
   taskCounts: ProjectTaskCounts;
+  /** Hour budget in minutes; null when the project has no budget. */
+  budgetMinutes: number | null;
+  consumedMinutes: number;
+  reservedMinutes: number;
   lastActivityAt: string;
   createdAt: string;
   sourceVersion: number;
@@ -33,6 +37,9 @@ export interface ProjectListItem {
   managerName: string | null;
   memberCount: number;
   taskCounts: ProjectTaskCounts;
+  budgetMinutes: number | null;
+  consumedMinutes: number;
+  reservedMinutes: number;
   lastActivityAt: string;
   createdAt: string;
   myRole: 'manager' | 'member' | null;

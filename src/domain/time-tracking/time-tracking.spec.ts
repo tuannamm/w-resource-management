@@ -1,4 +1,8 @@
 import {
+  budgetImpact,
+  isReviewerAdded,
+  requireQuarterHours,
+  sumMinutes,
   addDays,
   canReadProjectEntries,
   canSeeProject,
@@ -134,4 +138,48 @@ it.each([
   expect(() => fail(code as Parameters<typeof fail>[0])).toThrow(
     expect.objectContaining({ code, message }),
   );
+});
+
+describe('quarter hours and budget impact (BT-D2, BT-D8)', () => {
+  it.each([15, 30, 45, 60, 1440])('accepts %s minutes', (minutes) =>
+    expect(() => requireQuarterHours(minutes)).not.toThrow(),
+  );
+  it.each([0, -15, 1, 14, 16, 7.5, 1455, 1455.0001, Number.NaN])(
+    'rejects %s minutes',
+    (minutes) =>
+      expect(() => requireQuarterHours(minutes)).toThrow(
+        expect.objectContaining({ code: 'INVALID_DURATION' }),
+      ),
+  );
+  it('computes shortfall against consumed + reserved, none without budget', () => {
+    const base = {
+      projectId: 'p',
+      consumedMinutes: 300,
+      reservedMinutes: 60,
+    };
+    expect(
+      budgetImpact({ ...base, budgetMinutes: 480 }, 't', 120),
+    ).toMatchObject({
+      remainingMinutes: 120,
+      shortfallMinutes: 0,
+      exceedsBudget: false,
+    });
+    expect(
+      budgetImpact({ ...base, budgetMinutes: 480 }, 't', 135),
+    ).toMatchObject({ shortfallMinutes: 15, exceedsBudget: true });
+    expect(
+      budgetImpact({ ...base, budgetMinutes: null }, 't', 99999),
+    ).toMatchObject({
+      remainingMinutes: null,
+      shortfallMinutes: 0,
+      exceedsBudget: false,
+    });
+  });
+  it('detects reviewer-added entries and sums minutes', () => {
+    expect(
+      isReviewerAdded({ adjustments: [{ by: 'sm', at: new Date(), kind: 'created' }] }),
+    ).toBe(true);
+    expect(isReviewerAdded({})).toBe(false);
+    expect(sumMinutes([{ durationMinutes: 15 }, { durationMinutes: 30 }])).toBe(45);
+  });
 });

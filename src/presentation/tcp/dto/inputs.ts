@@ -1,3 +1,5 @@
+import { Type } from 'class-transformer';
+import { IsIn, IsString, Matches, MaxLength, ValidateNested } from 'class-validator';
 import {
   IsUuidV4,
   RequireAtLeastOne,
@@ -23,6 +25,7 @@ import {
   ProjectEntryRangeDto,
   WeekStartDto,
   ListTimesheetsDto,
+  ReviewEntryDto,
 } from './time-tracking.dto';
 export class ListProjectsInput extends ProjectQueryDto {}
 export class CreateProjectInput extends ProjectCreateDto {}
@@ -76,7 +79,6 @@ export class RemoveMemberInput extends RemoveMemberDto {
 }
 export class CreateTimeEntryInput extends CreateTimeEntryDto {}
 @RequireAtLeastOne(
-  'projectId',
   'taskId',
   'workDate',
   'durationMinutes',
@@ -93,9 +95,47 @@ export class ListMyTimeEntriesInput extends EntryRangeDto {}
 export class ListProjectTimeEntriesInput extends ProjectEntryRangeDto {
   @IsUuidV4() projectId: string;
 }
-export class GetMyTimesheetInput extends WeekStartDto {}
-export class SubmitTimesheetInput extends WeekStartDto {}
-export class ListTimesheetsInput extends ListTimesheetsDto {}
+export class GetProjectWeekInput extends WeekStartDto {
+  @IsUuidV4() projectId: string;
+}
+export class SubmitTimesheetInput extends WeekStartDto {
+  @IsUuidV4() projectId: string;
+}
+export class ListProjectTimesheetsInput extends ListTimesheetsDto {
+  @IsUuidV4() projectId: string;
+}
 export class GetTimesheetInput {
   @IsUuidV4() timesheetId: string;
+}
+export class GetBudgetImpactInput extends GetTimesheetInput {}
+export class ReviewAddEntryInput extends ReviewEntryDto {
+  @IsUuidV4() timesheetId: string;
+}
+@RequireAtLeastOne(
+  'taskId',
+  'workDate',
+  'durationMinutes',
+  'note',
+  'billable',
+)
+export class ReviewUpdateEntryInput extends UpdateTimeEntryDto {
+  @IsUuidV4() timesheetId: string;
+  @IsUuidV4() entryId: string;
+}
+export class ReviewDeleteEntryInput {
+  @IsUuidV4() timesheetId: string;
+  @IsUuidV4() entryId: string;
+}
+/**
+ * Pre-approval check payload from w-manage-approval. The approval request id
+ * travels in the envelope `requestId`, so it is read with `@RequestId()`.
+ */
+export class ReserveBudgetSubjectDto {
+  @IsIn(['timesheet']) type: 'timesheet';
+  @IsUuidV4() id: string;
+}
+export class ReserveBudgetInput {
+  @ValidateNested() @Type(() => ReserveBudgetSubjectDto)
+  subject: ReserveBudgetSubjectDto;
+  @IsString() @MaxLength(200) @Matches(/\S/) deciderId: string;
 }

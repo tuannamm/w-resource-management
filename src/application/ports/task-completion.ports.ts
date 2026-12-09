@@ -46,13 +46,17 @@ export interface ProjectManagerChangedPublisher {
 
 export interface TimesheetSubmittedPayload {
   timesheetId: string;
-  userId: string;
+  projectId: string;
+  projectName: string;
   weekStart: string;
-  userLabel: string;
+  submittedBy: string;
 }
 
 export interface TimesheetSubmittedPublisher {
-  publish(data: TimesheetSubmittedPayload): void | Promise<void>;
+  publish(
+    data: TimesheetSubmittedPayload,
+    scopeRevision: number,
+  ): void | Promise<void>;
 }
 
 export interface TaskAssignedPayload {

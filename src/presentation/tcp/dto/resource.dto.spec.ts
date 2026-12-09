@@ -154,4 +154,21 @@ describe('resource DTO validation', () => {
       parse(ProjectQueryDto, { cursor: 'eyJ2IjoxfQ', anchor: userId }),
     ).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }));
   });
+  it('validates quarter-hour budgetHours on ProjectCreateDto', () => {
+    for (const budgetHours of [0.25, 1.5, 3, 1_000_000]) {
+      expect(
+        parse(ProjectCreateDto, { ...validProject, budgetHours }),
+      ).toMatchObject({ budgetHours });
+    }
+    for (const budgetHours of [0, -1, 0.1, 1.3]) {
+      expect(() =>
+        parse(ProjectCreateDto, { ...validProject, budgetHours }),
+      ).toThrow(
+        expect.objectContaining({
+          code: 'VALIDATION_ERROR',
+          details: { fields: ['budgetHours'] },
+        }),
+      );
+    }
+  });
 });

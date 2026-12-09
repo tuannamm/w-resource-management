@@ -20,7 +20,6 @@ export {
   TaskReviewRequestedEvent,
 } from './task-review-requested.event';
 export {
-  MAX_TIMESHEET_USER_LABEL_LENGTH,
   TimesheetSubmittedData,
   TimesheetSubmittedEvent,
   timesheetSubjectLabel,

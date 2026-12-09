@@ -11,10 +11,14 @@ import type {
 } from '../ports/resource.ports';
 import type { TaskCompletionPublisher } from '../ports/task-completion.ports';
 import { saveTask } from '../resource-support';
-import type {
-  Clock as TimeTrackingClock,
-  TimeTrackingRepository,
+import {
+  noopWarningLogger,
+  type BudgetRepository,
+  type Clock as TimeTrackingClock,
+  type SafeWarningLogger,
+  type TimeTrackingRepository,
 } from '../time-tracking/ports';
+import { sheetMinutes } from '../time-tracking/review-command.handlers';
 
 export type ApprovalDecisionKind = 'approved' | 'rejected';
 
@@ -49,6 +53,8 @@ export class ApplyApprovalDecisionHandler {
     private readonly timeTrackingClock: TimeTrackingClock,
     private readonly listViews: ListViewProjector = noopListViewProjector,
     private readonly taskViews?: Pick<TaskListViewReader, 'findById'>,
+    private readonly budget?: BudgetRepository,
+    private readonly logger: SafeWarningLogger = noopWarningLogger,
   ) {}
 
   async execute(
@@ -68,15 +74,36 @@ export class ApplyApprovalDecisionHandler {
   ): Promise<ApprovalDecisionOutcome> {
     const sheet = await this.timeTracking.sheet(input.subject.id);
     if (!sheet || sheet.status !== 'submitted') return 'ignored';
+    if (sheet.decidedRequestIds?.includes(input.requestId)) return 'ignored';
+    if (
+      sheet.currentApprovalRequestId &&
+      sheet.currentApprovalRequestId !== input.requestId
+    ) {
+      return 'ignored';
+    }
+    if (
+      sheet.reservationRequestId &&
+      sheet.reservationRequestId !== input.requestId
+    ) {
+      return 'ignored';
+    }
     const parsedOccurredAt = new Date(input.occurredAt);
     const reviewedAt = Number.isNaN(parsedOccurredAt.getTime())
       ? this.timeTrackingClock.now()
       : parsedOccurredAt;
+    if (this.budget) {
+      const settled = await this.settleBudget(sheet, input);
+      if (!settled) return 'ignored';
+    }
+    const decidedRequestIds = sheet.decidedRequestIds?.includes(input.requestId)
+      ? [...sheet.decidedRequestIds]
+      : [...(sheet.decidedRequestIds ?? []), input.requestId];
     const next: Timesheet = {
       ...sheet,
       status: input.decision,
       reviewedBy: input.decidedBy,
       reviewedAt,
+      decidedRequestIds,
       updatedAt: this.timeTrackingClock.now(),
       version: sheet.version + 1,
     };
@@ -85,8 +112,69 @@ export class ApplyApprovalDecisionHandler {
     } else {
       delete next.reviewNote;
     }
+    delete next.reservationRequestId;
+    delete next.currentApprovalRequestId;
     await this.timeTracking.saveSheet(next, sheet.version);
     return 'applied';
+  }
+
+  /**
+   * Approved hours move reserved -> consumed in this same transaction (or reuse
+   * an already-committed hold); rejections release held reservations. When a hold
+   * existed but was released, never bypass capacity checks via commitWithoutHold.
+   * When NO hold ever existed (pre-check not configured), record hours and log
+   * a safe warning.
+   */
+  private async settleBudget(
+    sheet: Timesheet,
+    input: ApprovalDecisionInput,
+  ): Promise<boolean> {
+    const budget = this.budget!;
+    const held = await budget.reservation(input.requestId);
+    if (held && held.timesheetId !== sheet.id) return false;
+    if (input.decision === 'rejected') {
+      if (held?.status === 'held') await budget.release(input.requestId);
+      return true;
+    }
+    if (held?.status === 'held') {
+      await budget.commit(input.requestId);
+      return true;
+    }
+    if (held?.status === 'committed') return true;
+    const minutes = await sheetMinutes(this.timeTracking, sheet);
+    const now = this.timeTrackingClock.now();
+    if (held?.status === 'released') {
+      const reacquired = await budget.reserve({
+        requestId: input.requestId,
+        projectId: sheet.projectId,
+        timesheetId: sheet.id,
+        minutes,
+        status: 'held',
+        createdAt: now,
+        expiresAt: now,
+      });
+      if (!reacquired.ok) {
+        this.logger.warn(
+          `Timesheet approval left unapplied after budget hold release; insufficient budget requestId=${input.requestId} timesheetId=${sheet.id} projectId=${sheet.projectId} requestedMinutes=${minutes}`,
+        );
+        return false;
+      }
+      await budget.commit(input.requestId);
+      return true;
+    }
+    this.logger.warn(
+      `Approving timesheet without prior budget hold (pre-check not configured) requestId=${input.requestId} timesheetId=${sheet.id} projectId=${sheet.projectId} minutes=${minutes}`,
+    );
+    await budget.commitWithoutHold({
+      requestId: input.requestId,
+      projectId: sheet.projectId,
+      timesheetId: sheet.id,
+      minutes,
+      status: 'committed',
+      createdAt: now,
+      expiresAt: now,
+    });
+    return true;
   }
 
   private async applyTaskDecision(

@@ -1,6 +1,11 @@
 import type { Project } from '../../domain/project/project';
 import type { Actor } from '../../domain/project/project-access';
 import type { Task } from '../../domain/task/task';
+import { ApplicationError } from '../errors/application-error';
+import {
+  SENIOR_MANAGER_PERMISSION,
+  type AuthorizationCheckerPort,
+} from '../ports/authorization.ports';
 import {
   AddProjectMemberHandler,
   RemoveProjectMemberHandler,
@@ -1208,5 +1213,107 @@ describe('resource use-case handlers', () => {
     expect(tasks.get(created.id)?.title).toBe('Task 1');
     expect(tasks.get(created.id)?.deletedAt).toBeNull();
     expect(taskAssignedEvents).toHaveLength(0);
+  });
+
+  it('prevents senior managers from joining as PM or member while allowing them to act (SENIOR_MANAGER_NOT_ALLOWED / 503)', async () => {
+    const seniorIds = new Set(['sm-target']);
+    let rpcError: Error | undefined;
+    const authz: AuthorizationCheckerPort = {
+      hasPermission: async (userId, permission) => {
+        expect(permission).toBe(SENIOR_MANAGER_PERMISSION);
+        if (rpcError) throw rpcError;
+        return seniorIds.has(userId);
+      },
+    };
+    const { handlers, projects, managerChangedEvents, projectMemberAddedEvents } = setup();
+    const createProject = new CreateProjectHandler(
+      handlers.CreateProject['projects'],
+      handlers.CreateProject['clock'],
+      handlers.CreateProject['ids'],
+      handlers.CreateProject['uow'],
+      handlers.CreateProject['listViews'],
+      authz,
+    );
+    const setManager = new SetProjectManagerHandler(
+      handlers.SetProjectManager['projects'],
+      handlers.SetProjectManager['clock'],
+      handlers.SetProjectManager['uow'],
+      handlers.SetProjectManager['events'],
+      handlers.SetProjectManager['listViews'],
+      authz,
+    );
+    const addMember = new AddProjectMemberHandler(
+      handlers.AddProjectMember['projects'],
+      handlers.AddProjectMember['clock'],
+      handlers.AddProjectMember['uow'],
+      handlers.AddProjectMember['events'],
+      handlers.AddProjectMember['listViews'],
+      authz,
+    );
+
+    const smActor = actor('sm-target', 'projects:create', 'projects:manage-all', SENIOR_MANAGER_PERMISSION);
+
+    // 1. Target is SM -> CreateProject fails before any write
+    await expect(
+      createProject.execute(
+        new CreateProjectCommand(smActor, {
+          key: 'SMFAIL',
+          name: 'Blocked',
+          managerId: 'sm-target',
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'SENIOR_MANAGER_NOT_ALLOWED' });
+    expect(projects.size).toBe(0);
+
+    // 2. SM acting user assigns non-SM manager -> succeeds
+    const created = await createProject.execute(
+      new CreateProjectCommand(smActor, {
+        key: 'SMOK',
+        name: 'Allowed',
+        managerId: 'pm-1',
+      }),
+    );
+    expect(created.managerId).toBe('pm-1');
+
+    // 3. Target is SM -> AddProjectMember & SetProjectManager reject with SENIOR_MANAGER_NOT_ALLOWED, zero writes/events
+    await expect(
+      addMember.execute(new AddProjectMemberCommand(smActor, created.id, 'sm-target')),
+    ).rejects.toMatchObject({ code: 'SENIOR_MANAGER_NOT_ALLOWED' });
+    await expect(
+      setManager.execute(new SetProjectManagerCommand(smActor, created.id, 'sm-target')),
+    ).rejects.toMatchObject({ code: 'SENIOR_MANAGER_NOT_ALLOWED' });
+    expect(projects.get(created.id)!.version).toBe(1);
+    expect(projects.get(created.id)!.members).toEqual([]);
+    expect(projectMemberAddedEvents).toHaveLength(0);
+    expect(managerChangedEvents).toHaveLength(0);
+
+    // 4. SM acting user adds non-SM member and changes PM to non-SM -> succeeds
+    await expect(
+      addMember.execute(new AddProjectMemberCommand(smActor, created.id, 'mem-1')),
+    ).resolves.toMatchObject({ userId: 'mem-1' });
+    await expect(
+      setManager.execute(new SetProjectManagerCommand(smActor, created.id, 'pm-2')),
+    ).resolves.toMatchObject({ managerId: 'pm-2' });
+
+    // 5. Authorization RPC failure -> 503 DEPENDENCY_UNAVAILABLE and zero writes
+    rpcError = new ApplicationError('DEPENDENCY_UNAVAILABLE', 'Authorization down');
+    const versionBeforeOutage = projects.get(created.id)!.version;
+    await expect(
+      createProject.execute(
+        new CreateProjectCommand(smActor, {
+          key: 'SMOUTAGE',
+          name: 'Outage',
+          managerId: 'pm-3',
+        }),
+      ),
+    ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    await expect(
+      addMember.execute(new AddProjectMemberCommand(smActor, created.id, 'mem-2')),
+    ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    await expect(
+      setManager.execute(new SetProjectManagerCommand(smActor, created.id, 'pm-3')),
+    ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+    expect(projects.get(created.id)!.version).toBe(versionBeforeOutage);
+    expect(projects.size).toBe(1);
   });
 });

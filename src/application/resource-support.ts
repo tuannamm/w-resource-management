@@ -7,6 +7,10 @@ import {
   canSeeProject,
 } from '../domain/project/project-access';
 import type { Task } from '../domain/task/task';
+import {
+  SENIOR_MANAGER_PERMISSION,
+  type AuthorizationCheckerPort,
+} from './ports/authorization.ports';
 import type {
   Clock,
   ProjectRepository,
@@ -69,6 +73,18 @@ export async function loadTask(
 export function requireManager(actor: Actor, project: Project) {
   if (!canManageProject(actor, project))
     fail('FORBIDDEN', 'Project management required');
+}
+
+export async function requireNotSeniorManager(
+  authz: AuthorizationCheckerPort,
+  userId: string,
+): Promise<void> {
+  if (await authz.hasPermission(userId, SENIOR_MANAGER_PERMISSION)) {
+    fail(
+      'SENIOR_MANAGER_NOT_ALLOWED',
+      'Senior managers cannot become project members or managers',
+    );
+  }
 }
 
 export function requireTaskEditor(actor: Actor, project: Project, task: Task) {
