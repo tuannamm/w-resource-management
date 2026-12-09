@@ -25,6 +25,7 @@ import {
 } from '../resource-support';
 import { taskView } from '../resource-view';
 import type {
+  TaskAssignedPublisher,
   TaskReviewRequestedPublisher,
   TransactionRunner,
 } from '../ports/task-completion.ports';
@@ -45,12 +46,22 @@ function createProjectManagerLockConflictError(): Error {
   error.errorLabels = ['TransientTransactionError'];
   return error;
 }
+function createProjectTaskLockConflictError(): Error {
+  const error = new Error(
+    'Project changed concurrently during task mutation',
+  ) as Error & { errorLabels: string[] };
+  error.name = 'ProjectTaskLockConflictError';
+  error.errorLabels = ['TransientTransactionError'];
+  return error;
+}
 export class CreateTaskHandler {
   constructor(
     private readonly projects: ProjectRepository,
     private readonly tasks: TaskRepository,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly uow: TransactionRunner,
+    private readonly events: TaskAssignedPublisher,
   ) {}
   async execute({ actor, projectId, input, key }: CreateTaskCommand) {
     if (key) {
@@ -65,44 +76,63 @@ export class CreateTaskHandler {
         return taskView(existing, owner);
       }
     }
-    const project = await loadProject(this.projects, projectId, actor);
-    requireActive(project);
-    if (!canManageProject(actor, project) && !isParticipant(actor, project))
-      return fail('FORBIDDEN', 'Project participation required');
-    if (
-      input.assigneeId &&
-      !isParticipant(
-        { userId: input.assigneeId, permissions: new Set() },
-        project,
-      )
-    )
-      fail('INVALID_ASSIGNEE', 'Assignee must be a participant');
-    if (
-      !canManageProject(actor, project) &&
-      input.assigneeId &&
-      input.assigneeId !== actor.userId
-    )
-      fail('FORBIDDEN', 'Cannot assign another user');
-    const now = this.clock.now();
-    const task: Task = {
-      ...input,
-      id: this.ids.next(),
-      projectId,
-      number: await this.tasks.nextNumber(projectId),
-      status: 'todo',
-      priority: input.priority ?? 'medium',
-      assigneeId: input.assigneeId ?? null,
-      reporterId: actor.userId,
-      labels: input.labels ?? [],
-      createdBy: actor.userId,
-      ...(key ? { idempotencyKey: key } : {}),
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    };
     try {
-      await this.tasks.create(task);
+      return await this.uow.run(async () => {
+        const project = await loadProject(this.projects, projectId, actor);
+        requireActive(project);
+        if (!canManageProject(actor, project) && !isParticipant(actor, project))
+          return fail('FORBIDDEN', 'Project participation required');
+        if (
+          input.assigneeId &&
+          !isParticipant(
+            { userId: input.assigneeId, permissions: new Set() },
+            project,
+          )
+        )
+          fail('INVALID_ASSIGNEE', 'Assignee must be a participant');
+        if (
+          !canManageProject(actor, project) &&
+          input.assigneeId &&
+          input.assigneeId !== actor.userId
+        )
+          fail('FORBIDDEN', 'Cannot assign another user');
+        const locked = await this.projects.lockActiveForTask(project.id, {
+          expectedVersion: project.version,
+          assigneeId: input.assigneeId ?? null,
+        });
+        if (!locked) {
+          throw createProjectTaskLockConflictError();
+        }
+        const now = this.clock.now();
+        const task: Task = {
+          ...input,
+          id: this.ids.next(),
+          projectId,
+          number: await this.tasks.nextNumber(projectId),
+          status: 'todo',
+          priority: input.priority ?? 'medium',
+          assigneeId: input.assigneeId ?? null,
+          reporterId: actor.userId,
+          labels: input.labels ?? [],
+          createdBy: actor.userId,
+          ...(key ? { idempotencyKey: key } : {}),
+          createdAt: now,
+          updatedAt: now,
+          version: 1,
+          deletedAt: null,
+        };
+        await this.tasks.create(task);
+        if (task.assigneeId !== null) {
+          await this.events.publish({
+            taskId: task.id,
+            projectId: task.projectId,
+            taskTitle: task.title,
+            projectName: project.name,
+            assigneeId: task.assigneeId,
+          });
+        }
+        return taskView(task, project);
+      });
     } catch (error) {
       if (!isDuplicate(error) || !key) throw error;
       const existing = await this.tasks.findByIdempotency(actor.userId, key);
@@ -111,7 +141,6 @@ export class CreateTaskHandler {
       const owner = await loadProject(this.projects, existing.projectId, actor);
       return taskView(existing, owner);
     }
-    return taskView(task, project);
   }
 }
 
@@ -198,25 +227,50 @@ export class AssignTaskHandler {
     private readonly projects: ProjectRepository,
     private readonly tasks: TaskRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
+    private readonly events: TaskAssignedPublisher,
   ) {}
   async execute({ actor, id, assigneeId }: AssignTaskCommand) {
-    const { task, project } = await loadTask(
-      this.projects,
-      this.tasks,
-      id,
-      actor,
-    );
-    requireActive(project);
-    if (
-      assigneeId !== null &&
-      !isParticipant({ userId: assigneeId, permissions: new Set() }, project)
-    )
-      fail('INVALID_ASSIGNEE', 'Assignee must be a participant');
-    if (!canAssignTask(actor, project, task.assigneeId, assigneeId))
-      fail('FORBIDDEN', 'Cannot change assignee');
-    task.assigneeId = assigneeId;
-    await saveTask(this.tasks, this.clock, task);
-    return taskView(task, project);
+    return this.uow.run(async () => {
+      const { task, project } = await loadTask(
+        this.projects,
+        this.tasks,
+        id,
+        actor,
+      );
+      requireActive(project);
+      if (
+        assigneeId !== null &&
+        !isParticipant({ userId: assigneeId, permissions: new Set() }, project)
+      )
+        fail('INVALID_ASSIGNEE', 'Assignee must be a participant');
+      if (!canAssignTask(actor, project, task.assigneeId, assigneeId))
+        fail('FORBIDDEN', 'Cannot change assignee');
+      const previousAssigneeId = task.assigneeId;
+      if (previousAssigneeId === assigneeId) {
+        return taskView(task, project);
+      }
+      const locked = await this.projects.lockActiveForTask(project.id, {
+        expectedVersion: project.version,
+        assigneeId,
+      });
+      if (!locked) {
+        throw createProjectTaskLockConflictError();
+      }
+      task.assigneeId = assigneeId;
+      await saveTask(this.tasks, this.clock, task);
+      if (assigneeId !== null) {
+        await this.events.publish({
+          taskId: task.id,
+          projectId: task.projectId,
+          taskTitle: task.title,
+          projectName: project.name,
+          assigneeId,
+          ...(previousAssigneeId !== null ? { previousAssigneeId } : {}),
+        });
+      }
+      return taskView(task, project);
+    });
   }
 }
 

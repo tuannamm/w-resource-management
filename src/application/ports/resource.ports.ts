@@ -42,6 +42,11 @@ export interface TaskFilter extends PageRequest {
   search?: string;
 }
 
+export interface ProjectTaskLockExpectation {
+  readonly expectedVersion: number;
+  readonly assigneeId?: string | null;
+}
+
 export interface ProjectRepository {
   find(id: string): Promise<Project | null>;
   findByIdempotency(actorId: string, key: string): Promise<Project | null>;
@@ -49,6 +54,10 @@ export interface ProjectRepository {
   create(project: Project): Promise<void>;
   save(project: Project, expectedVersion: number): Promise<boolean>;
   lockManager(projectId: string, expectedManagerId: string): Promise<boolean>;
+  lockActiveForTask(
+    projectId: string,
+    expectation: ProjectTaskLockExpectation,
+  ): Promise<boolean>;
   nextApprovalRevision(projectId: string): Promise<number>;
 }
 export interface TaskRepository {

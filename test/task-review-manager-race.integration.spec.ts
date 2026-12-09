@@ -189,6 +189,8 @@ describe('F1 regression: concurrent task review request vs setManager race (real
       nextApprovalRevision: (id) => repo.nextApprovalRevision(id),
       lockManager: (projectId, expectedManagerId) =>
         repo.lockManager(projectId, expectedManagerId),
+      lockActiveForTask: (projectId, expectation) =>
+        repo.lockActiveForTask(projectId, expectation),
     };
     return {
       repo: wrapped,

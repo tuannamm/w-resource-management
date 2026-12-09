@@ -54,3 +54,26 @@ export interface TimesheetSubmittedPayload {
 export interface TimesheetSubmittedPublisher {
   publish(data: TimesheetSubmittedPayload): void | Promise<void>;
 }
+
+export interface TaskAssignedPayload {
+  taskId: string;
+  projectId: string;
+  taskTitle: string;
+  projectName: string;
+  assigneeId: string;
+  previousAssigneeId?: string;
+}
+
+export interface TaskAssignedPublisher {
+  publish(data: TaskAssignedPayload): void | Promise<void>;
+}
+
+export interface ProjectMemberAddedPayload {
+  projectId: string;
+  projectName: string;
+  userId: string;
+}
+
+export interface ProjectMemberAddedPublisher {
+  publish(data: ProjectMemberAddedPayload): void | Promise<void>;
+}

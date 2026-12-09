@@ -1,7 +1,12 @@
 export const escapeRegex = (text: string) =>
   text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export function fromDocument<T>(document: any): T {
-  const { _id, managerLockSeq: _managerLockSeq, ...rest } = document;
+  const {
+    _id,
+    managerLockSeq: _managerLockSeq,
+    taskLockSeq: _taskLockSeq,
+    ...rest
+  } = document;
   const iso = (value: unknown) =>
     value instanceof Date ? value.toISOString() : value;
   for (const field of [

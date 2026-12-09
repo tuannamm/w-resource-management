@@ -42,7 +42,7 @@ export class CreateApprovalRequestData {
     name: 'scopeRevisionMatchesScope',
     validator: {
       validate: (value, args) =>
-        (args?.object as { scope?: unknown }).scope === undefined
+        (args?.object as { scope?: unknown } | undefined)?.scope === undefined
           ? value === undefined
           : Number.isInteger(value) && value >= 1,
     },

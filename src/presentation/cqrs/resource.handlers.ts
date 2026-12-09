@@ -8,6 +8,8 @@ import {
 import { UnitOfWork } from '@lib-infrastructure/database';
 import {
   ProjectManagerChangedEvent,
+  ProjectMemberAddedEvent,
+  TaskAssignedEvent,
   TaskReviewRequestedEvent,
 } from '../../infrastructure/events';
 import {
@@ -107,8 +109,9 @@ export class NestUpdateProjectHandler extends UpdateProjectHandler {
   constructor(
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
   ) {
-    super(projects, clock);
+    super(projects, clock, uow);
   }
 }
 @CommandHandler(ArchiveProjectCommand)
@@ -116,8 +119,9 @@ export class NestArchiveProjectHandler extends ArchiveProjectHandler {
   constructor(
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
   ) {
-    super(projects, clock);
+    super(projects, clock, uow);
   }
 }
 @CommandHandler(RestoreProjectCommand)
@@ -125,8 +129,9 @@ export class NestRestoreProjectHandler extends RestoreProjectHandler {
   constructor(
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
   ) {
-    super(projects, clock);
+    super(projects, clock, uow);
   }
 }
 @CommandHandler(DeleteProjectCommand)
@@ -134,8 +139,9 @@ export class NestDeleteProjectHandler extends DeleteProjectHandler {
   constructor(
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
   ) {
-    super(projects, clock);
+    super(projects, clock, uow);
   }
 }
 @CommandHandler(SetProjectManagerCommand)
@@ -172,8 +178,14 @@ export class NestAddProjectMemberHandler extends AddProjectMemberHandler {
   constructor(
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
+    eventBus: EventBus,
   ) {
-    super(projects, clock);
+    super(projects, clock, uow, {
+      publish: async (data) => {
+        await eventBus.publish(new ProjectMemberAddedEvent(data));
+      },
+    });
   }
 }
 @CommandHandler(RemoveProjectMemberCommand)
@@ -182,8 +194,9 @@ export class NestRemoveProjectMemberHandler extends RemoveProjectMemberHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(TASK_REPOSITORY) tasks: TaskRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
   ) {
-    super(projects, tasks, clock);
+    super(projects, tasks, clock, uow);
   }
 }
 @QueryHandler(ListTasksQuery)
@@ -220,8 +233,14 @@ export class NestCreateTaskHandler extends CreateTaskHandler {
     @Inject(TASK_REPOSITORY) tasks: TaskRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
     @Inject(RESOURCE_IDS) ids: IdGenerator,
+    uow: UnitOfWork,
+    eventBus: EventBus,
   ) {
-    super(projects, tasks, clock, ids);
+    super(projects, tasks, clock, ids, uow, {
+      publish: async (data) => {
+        await eventBus.publish(new TaskAssignedEvent(data));
+      },
+    });
   }
 }
 @CommandHandler(UpdateTaskCommand)
@@ -265,8 +284,14 @@ export class NestAssignTaskHandler extends AssignTaskHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(TASK_REPOSITORY) tasks: TaskRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
+    eventBus: EventBus,
   ) {
-    super(projects, tasks, clock);
+    super(projects, tasks, clock, uow, {
+      publish: async (data) => {
+        await eventBus.publish(new TaskAssignedEvent(data));
+      },
+    });
   }
 }
 @CommandHandler(DeleteTaskCommand)

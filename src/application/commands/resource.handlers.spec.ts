@@ -32,6 +32,7 @@ import {
   UpdateTaskHandler,
 } from '../commands/task-command.handlers';
 import {
+  AssignTaskCommand,
   ChangeTaskStatusCommand,
   CreateTaskCommand,
   DeleteTaskCommand,
@@ -118,6 +119,18 @@ function setup() {
           p.managerId === expectedManagerId,
       );
     },
+    lockActiveForTask: async (projectId, expectation) => {
+      const p = projects.get(projectId);
+      return Boolean(
+        p &&
+          !p.deletedAt &&
+          p.status === 'active' &&
+          p.version === expectation.expectedVersion &&
+          (!expectation.assigneeId ||
+            p.managerId === expectation.assigneeId ||
+            p.members.some((m) => m.userId === expectation.assigneeId)),
+      );
+    },
   };
   const taskRepo: TaskRepository = {
     find: async (id) => {
@@ -196,15 +209,25 @@ function setup() {
   const clock: Clock = { now: () => '2026-11-30T00:00:00.000Z' };
   const managerChangedEvents: unknown[] = [];
   const taskReviewEvents: unknown[] = [];
+  const taskAssignedEvents: unknown[] = [];
+  const projectMemberAddedEvents: unknown[] = [];
   return {
     handlers: {
       ListProjects: new ListProjectsHandler(projectRepo),
       GetProject: new GetProjectHandler(projectRepo),
       CreateProject: new CreateProjectHandler(projectRepo, clock, ids),
-      UpdateProject: new UpdateProjectHandler(projectRepo, clock),
-      ArchiveProject: new ArchiveProjectHandler(projectRepo, clock),
-      RestoreProject: new RestoreProjectHandler(projectRepo, clock),
-      DeleteProject: new DeleteProjectHandler(projectRepo, clock),
+      UpdateProject: new UpdateProjectHandler(projectRepo, clock, {
+        run: (fn) => fn(),
+      }),
+      ArchiveProject: new ArchiveProjectHandler(projectRepo, clock, {
+        run: (fn) => fn(),
+      }),
+      RestoreProject: new RestoreProjectHandler(projectRepo, clock, {
+        run: (fn) => fn(),
+      }),
+      DeleteProject: new DeleteProjectHandler(projectRepo, clock, {
+        run: (fn) => fn(),
+      }),
       SetProjectManager: new SetProjectManagerHandler(
         projectRepo,
         clock,
@@ -212,16 +235,29 @@ function setup() {
         { publish: (data) => { managerChangedEvents.push(data); } },
       ),
       ListMembers: new ListMembersHandler(projectRepo),
-      AddProjectMember: new AddProjectMemberHandler(projectRepo, clock),
+      AddProjectMember: new AddProjectMemberHandler(
+        projectRepo,
+        clock,
+        { run: (fn) => fn() },
+        { publish: (data) => { projectMemberAddedEvents.push(data); } },
+      ),
       RemoveProjectMember: new RemoveProjectMemberHandler(
         projectRepo,
         taskRepo,
         clock,
+        { run: (fn) => fn() },
       ),
       ListTasks: new ListTasksHandler(projectRepo, taskRepo),
       ListMyTasks: new ListMyTasksHandler(projectRepo, taskRepo),
       GetTask: new GetTaskHandler(projectRepo, taskRepo),
-      CreateTask: new CreateTaskHandler(projectRepo, taskRepo, clock, ids),
+      CreateTask: new CreateTaskHandler(
+        projectRepo,
+        taskRepo,
+        clock,
+        ids,
+        { run: (fn) => fn() },
+        { publish: (data) => { taskAssignedEvents.push(data); } },
+      ),
       UpdateTask: new UpdateTaskHandler(projectRepo, taskRepo, clock),
       ChangeTaskStatus: new ChangeTaskStatusHandler(
         projectRepo,
@@ -230,7 +266,13 @@ function setup() {
         { run: (fn) => fn() },
         { publish: (data) => { taskReviewEvents.push(data); } },
       ),
-      AssignTask: new AssignTaskHandler(projectRepo, taskRepo, clock),
+      AssignTask: new AssignTaskHandler(
+        projectRepo,
+        taskRepo,
+        clock,
+        { run: (fn) => fn() },
+        { publish: (data) => { taskAssignedEvents.push(data); } },
+      ),
       DeleteTask: new DeleteTaskHandler(projectRepo, taskRepo, clock),
     },
     projects,
@@ -239,6 +281,8 @@ function setup() {
     taskRepo,
     managerChangedEvents,
     taskReviewEvents,
+    taskAssignedEvents,
+    projectMemberAddedEvents,
   };
 }
 describe('resource use-case handlers', () => {
@@ -714,5 +758,234 @@ describe('resource use-case handlers', () => {
     const res = await handlers.ListMyTasks.execute({ actor: pm, filter: {} });
     expect(res.items).toHaveLength(1);
     expect(res.items[0].id).toBe('t-last');
+  });
+
+  it('publishes task.assigned only on assignment or assignee change (never unassigned, unchanged, or replay)', async () => {
+    const { handlers, taskRepo, taskAssignedEvents } = setup();
+    const pm = actor('pm');
+    const p = await handlers.CreateProject.execute(
+      new CreateProjectCommand(pm, {
+        key: 'AS',
+        name: 'Assign Project',
+        managerId: 'pm',
+      }),
+    );
+    await handlers.AddProjectMember.execute(
+      new AddProjectMemberCommand(pm, p.id, 'mem-1'),
+    );
+    await handlers.AddProjectMember.execute(
+      new AddProjectMemberCommand(pm, p.id, 'mem-2'),
+    );
+
+    // Create without assignee -> no event
+    const unassigned = await handlers.CreateTask.execute(
+      new CreateTaskCommand(pm, p.id, { title: 'Unassigned task' }),
+    );
+    expect(taskAssignedEvents).toHaveLength(0);
+
+    // Create with assignee + idempotency key -> emits once, replay does not emit
+    const assignedAtCreate = await handlers.CreateTask.execute(
+      new CreateTaskCommand(
+        pm,
+        p.id,
+        { title: 'Assigned at create', assigneeId: 'mem-1' },
+        'create-assigned-key',
+      ),
+    );
+    expect(taskAssignedEvents).toEqual([
+      {
+        taskId: assignedAtCreate.id,
+        projectId: p.id,
+        taskTitle: 'Assigned at create',
+        projectName: 'Assign Project',
+        assigneeId: 'mem-1',
+      },
+    ]);
+    expect(taskAssignedEvents[0]).not.toHaveProperty('previousAssigneeId');
+
+    await handlers.CreateTask.execute(
+      new CreateTaskCommand(
+        pm,
+        p.id,
+        { title: 'Assigned at create', assigneeId: 'mem-1' },
+        'create-assigned-key',
+      ),
+    );
+    expect(taskAssignedEvents).toHaveLength(1);
+
+    // Duplicate-key race replay does not emit
+    const originalFindIdem = taskRepo.findByIdempotency.bind(taskRepo);
+    jest
+      .spyOn(taskRepo, 'findByIdempotency')
+      .mockResolvedValueOnce(null)
+      .mockImplementation(originalFindIdem);
+    jest.spyOn(taskRepo, 'create').mockRejectedValueOnce({ code: 11000 });
+    await handlers.CreateTask.execute(
+      new CreateTaskCommand(
+        pm,
+        p.id,
+        { title: 'Assigned at create', assigneeId: 'mem-1' },
+        'create-assigned-key',
+      ),
+    );
+    expect(taskAssignedEvents).toHaveLength(1);
+
+    // Assign null -> mem-1 emits without previousAssigneeId
+    await handlers.AssignTask.execute(
+      new AssignTaskCommand(pm, unassigned.id, 'mem-1'),
+    );
+    expect(taskAssignedEvents).toHaveLength(2);
+    expect(taskAssignedEvents[1]).toEqual({
+      taskId: unassigned.id,
+      projectId: p.id,
+      taskTitle: 'Unassigned task',
+      projectName: 'Assign Project',
+      assigneeId: 'mem-1',
+    });
+    expect(taskAssignedEvents[1]).not.toHaveProperty('previousAssigneeId');
+
+    // Unchanged mem-1 -> mem-1 does not emit or bump version
+    const unchangedView = await handlers.AssignTask.execute(
+      new AssignTaskCommand(pm, unassigned.id, 'mem-1'),
+    );
+    expect(unchangedView.version).toBe(2);
+    expect(taskAssignedEvents).toHaveLength(2);
+
+    // Change mem-1 -> mem-2 emits with previousAssigneeId
+    await handlers.AssignTask.execute(
+      new AssignTaskCommand(pm, unassigned.id, 'mem-2'),
+    );
+    expect(taskAssignedEvents).toHaveLength(3);
+    expect(taskAssignedEvents[2]).toEqual({
+      taskId: unassigned.id,
+      projectId: p.id,
+      taskTitle: 'Unassigned task',
+      projectName: 'Assign Project',
+      assigneeId: 'mem-2',
+      previousAssigneeId: 'mem-1',
+    });
+
+    // Unassign mem-2 -> null saves version 4 and does not emit
+    const unassignedAgain = await handlers.AssignTask.execute(
+      new AssignTaskCommand(pm, unassigned.id, null),
+    );
+    expect(unassignedAgain).toMatchObject({ assigneeId: null, version: 4 });
+    expect(taskAssignedEvents).toHaveLength(3);
+
+    // Rejected invalid assignee / forbidden does not emit
+    await expect(
+      handlers.AssignTask.execute(
+        new AssignTaskCommand(pm, unassigned.id, 'outsider'),
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_ASSIGNEE' });
+    await expect(
+      handlers.AssignTask.execute(
+        new AssignTaskCommand(actor('mem-1'), unassigned.id, 'mem-2'),
+      ),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(taskAssignedEvents).toHaveLength(3);
+  });
+
+  it('publishes project.member_added only when a member is newly added (never on replay or duplicate)', async () => {
+    const { handlers, projectMemberAddedEvents } = setup();
+    const pm = actor('pm');
+    const p = await handlers.CreateProject.execute(
+      new CreateProjectCommand(pm, {
+        key: 'MB',
+        name: 'Member Project',
+        managerId: 'pm',
+      }),
+    );
+
+    await handlers.AddProjectMember.execute(
+      new AddProjectMemberCommand(pm, p.id, 'mem-1', 'add-key-1'),
+    );
+    expect(projectMemberAddedEvents).toEqual([
+      {
+        projectId: p.id,
+        projectName: 'Member Project',
+        userId: 'mem-1',
+      },
+    ]);
+
+    // Idempotent replay does not emit
+    await handlers.AddProjectMember.execute(
+      new AddProjectMemberCommand(pm, p.id, 'mem-1', 'add-key-1'),
+    );
+    expect(projectMemberAddedEvents).toHaveLength(1);
+
+    // Already a member / manager rejects and does not emit
+    await expect(
+      handlers.AddProjectMember.execute(
+        new AddProjectMemberCommand(pm, p.id, 'mem-1', 'other-key'),
+      ),
+    ).rejects.toMatchObject({ code: 'MEMBER_EXISTS' });
+    await expect(
+      handlers.AddProjectMember.execute(
+        new AddProjectMemberCommand(pm, p.id, 'pm'),
+      ),
+    ).rejects.toMatchObject({ code: 'MEMBER_EXISTS' });
+    expect(projectMemberAddedEvents).toHaveLength(1);
+
+    // Removing and re-adding emits again
+    await handlers.RemoveProjectMember.execute(
+      new RemoveProjectMemberCommand(pm, p.id, 'mem-1'),
+    );
+    await handlers.AddProjectMember.execute(
+      new AddProjectMemberCommand(pm, p.id, 'mem-1', 'add-key-2'),
+    );
+    expect(projectMemberAddedEvents).toHaveLength(2);
+    expect(projectMemberAddedEvents[1]).toEqual({
+      projectId: p.id,
+      projectName: 'Member Project',
+      userId: 'mem-1',
+    });
+  });
+
+  it('throws a TransientTransactionError and skips writes/events when lockActiveForTask returns false', async () => {
+    const { handlers, projectRepo, taskRepo, tasks, taskAssignedEvents } =
+      setup();
+    const pm = actor('pm');
+    const p = await handlers.CreateProject.execute(
+      new CreateProjectCommand(pm, {
+        key: 'LK',
+        name: 'Lock Project',
+        managerId: 'pm',
+      }),
+    );
+    await handlers.AddProjectMember.execute(
+      new AddProjectMemberCommand(pm, p.id, 'mem-1'),
+    );
+    const created = await handlers.CreateTask.execute(
+      new CreateTaskCommand(pm, p.id, { title: 'Task 1' }),
+    );
+    const createSpy = jest.spyOn(taskRepo, 'create');
+    const saveSpy = jest.spyOn(taskRepo, 'save');
+    jest.spyOn(projectRepo, 'lockActiveForTask').mockResolvedValue(false);
+
+    await expect(
+      handlers.CreateTask.execute(
+        new CreateTaskCommand(pm, p.id, {
+          title: 'Concurrent create',
+          assigneeId: 'mem-1',
+        }),
+      ),
+    ).rejects.toMatchObject({
+      name: 'ProjectTaskLockConflictError',
+      errorLabels: ['TransientTransactionError'],
+    });
+    expect(createSpy).not.toHaveBeenCalled();
+
+    await expect(
+      handlers.AssignTask.execute(
+        new AssignTaskCommand(pm, created.id, 'mem-1'),
+      ),
+    ).rejects.toMatchObject({
+      name: 'ProjectTaskLockConflictError',
+      errorLabels: ['TransientTransactionError'],
+    });
+    expect(saveSpy).not.toHaveBeenCalled();
+    expect(tasks.get(created.id)?.assigneeId).toBeNull();
+    expect(taskAssignedEvents).toHaveLength(0);
   });
 });

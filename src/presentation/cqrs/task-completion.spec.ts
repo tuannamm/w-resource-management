@@ -7,15 +7,25 @@ import { randomUUID } from 'node:crypto';
 import type { EventBus } from '@nestjs/cqrs';
 import type { UnitOfWork } from '@lib-infrastructure/database';
 import {
+  NestAddProjectMemberHandler,
+  NestAssignTaskHandler,
   NestChangeTaskStatusHandler,
+  NestCreateTaskHandler,
   NestSetProjectManagerHandler,
 } from './resource.handlers';
 import {
   ProjectManagerChangedEvent,
+  ProjectMemberAddedEvent,
+  TaskAssignedEvent,
   TaskReviewRequestedEvent,
 } from '../../infrastructure/events';
+import { AddProjectMemberCommand } from '../../application/commands/member.commands';
 import { SetProjectManagerCommand } from '../../application/commands/project.commands';
-import { ChangeTaskStatusCommand } from '../../application/commands/task.commands';
+import {
+  AssignTaskCommand,
+  ChangeTaskStatusCommand,
+  CreateTaskCommand,
+} from '../../application/commands/task.commands';
 import type {
   ProjectRepository,
   TaskRepository,
@@ -165,6 +175,162 @@ it('publishes ProjectManagerChangedEvent through CQRS while UnitOfWork is active
     );
     expect(publish).toHaveBeenCalledTimes(1);
     expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    if (previous === undefined) delete process.env.SERVICE_NAME;
+    else process.env.SERVICE_NAME = previous;
+  }
+});
+
+it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while UnitOfWork is active', async () => {
+  const previous = process.env.SERVICE_NAME;
+  process.env.SERVICE_NAME = 'w-resource-management';
+  try {
+    const actor = { userId: randomUUID(), permissions: new Set<string>() };
+    const memberId = randomUUID();
+    const projectId = randomUUID();
+    const taskId = randomUUID();
+    const now = '2026-12-05T09:00:00.000Z';
+    let active = false;
+    const run = async <T>(fn: () => Promise<T>) => {
+      active = true;
+      try {
+        return await fn();
+      } finally {
+        active = false;
+      }
+    };
+    const published: unknown[] = [];
+    const publish = jest.fn(async (event) => {
+      expect(active).toBe(true);
+      expect(event).toBeInstanceOf(TaskAssignedEvent);
+      published.push(event);
+    });
+    const projectRecord = {
+      id: projectId,
+      name: 'Project name',
+      managerId: actor.userId,
+      status: 'active',
+      deletedAt: null,
+      members: [{ userId: memberId }],
+      version: 1,
+    };
+    const lockActiveForTask = jest.fn(async () => true);
+    const createHandler = new NestCreateTaskHandler(
+      {
+        find: async () => projectRecord,
+        lockActiveForTask,
+      } as unknown as ProjectRepository,
+      {
+        nextNumber: async () => 1,
+        create: async () => undefined,
+      } as unknown as TaskRepository,
+      { now: () => now },
+      { next: () => taskId },
+      { run } as UnitOfWork,
+      { publish } as unknown as EventBus,
+    );
+    await createHandler.execute(
+      new CreateTaskCommand(actor, projectId, {
+        title: 'Task title',
+        assigneeId: memberId,
+      }),
+    );
+
+    const assignHandler = new NestAssignTaskHandler(
+      {
+        find: async () => projectRecord,
+        lockActiveForTask,
+      } as unknown as ProjectRepository,
+      {
+        find: async () => ({
+          id: taskId,
+          projectId,
+          title: 'Task title',
+          status: 'todo',
+          assigneeId: memberId,
+          reporterId: actor.userId,
+          deletedAt: null,
+          version: 1,
+        }),
+        save: async () => true,
+      } as unknown as TaskRepository,
+      { now: () => now },
+      { run } as UnitOfWork,
+      { publish } as unknown as EventBus,
+    );
+    await assignHandler.execute(
+      new AssignTaskCommand(actor, taskId, actor.userId),
+    );
+
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect((published[0] as TaskAssignedEvent).data).toEqual({
+      taskId,
+      projectId,
+      taskTitle: 'Task title',
+      projectName: 'Project name',
+      assigneeId: memberId,
+    });
+    expect((published[1] as TaskAssignedEvent).data).toEqual({
+      taskId,
+      projectId,
+      taskTitle: 'Task title',
+      projectName: 'Project name',
+      assigneeId: actor.userId,
+      previousAssigneeId: memberId,
+    });
+  } finally {
+    if (previous === undefined) delete process.env.SERVICE_NAME;
+    else process.env.SERVICE_NAME = previous;
+  }
+});
+
+it('publishes ProjectMemberAddedEvent through CQRS while UnitOfWork is active', async () => {
+  const previous = process.env.SERVICE_NAME;
+  process.env.SERVICE_NAME = 'w-resource-management';
+  try {
+    const actor = { userId: randomUUID(), permissions: new Set<string>() };
+    const memberId = randomUUID();
+    const projectId = randomUUID();
+    const now = '2026-12-05T09:00:00.000Z';
+    let active = false;
+    const run = async <T>(fn: () => Promise<T>) => {
+      active = true;
+      try {
+        return await fn();
+      } finally {
+        active = false;
+      }
+    };
+    const publish = jest.fn(async (event) => {
+      expect(active).toBe(true);
+      expect(event).toBeInstanceOf(ProjectMemberAddedEvent);
+      expect(event.data).toEqual({
+        projectId,
+        projectName: 'Project name',
+        userId: memberId,
+      });
+    });
+    const handler = new NestAddProjectMemberHandler(
+      {
+        find: async () => ({
+          id: projectId,
+          name: 'Project name',
+          managerId: actor.userId,
+          status: 'active',
+          deletedAt: null,
+          members: [],
+          version: 1,
+        }),
+        save: async () => true,
+      } as unknown as ProjectRepository,
+      { now: () => now },
+      { run } as UnitOfWork,
+      { publish } as unknown as EventBus,
+    );
+    await handler.execute(
+      new AddProjectMemberCommand(actor, projectId, memberId),
+    );
+    expect(publish).toHaveBeenCalledTimes(1);
   } finally {
     if (previous === undefined) delete process.env.SERVICE_NAME;
     else process.env.SERVICE_NAME = previous;

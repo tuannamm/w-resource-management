@@ -31,6 +31,7 @@ function setup() {
     save: async () => true,
     nextApprovalRevision: async () => 1,
     lockManager: async () => true,
+    lockActiveForTask: async () => true,
   };
   const taskRepo: TaskRepository = {
     find: async (id) => {

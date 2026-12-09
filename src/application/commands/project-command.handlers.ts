@@ -81,20 +81,23 @@ export class UpdateProjectHandler {
   constructor(
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
   ) {}
   async execute({ actor, id, input }: UpdateProjectCommand) {
-    const project = await loadProject(this.projects, id, actor);
-    requireManager(actor, project);
-    requireActive(project);
-    checkVersion(project.version, input.version);
-    const { version, ...patch } = input;
-    checkDates(
-      patch.startDate ?? project.startDate,
-      patch.endDate ?? project.endDate,
-    );
-    Object.assign(project, patch);
-    await saveProject(this.projects, this.clock, project, version);
-    return projectView(project, actor);
+    return this.uow.run(async () => {
+      const project = await loadProject(this.projects, id, actor);
+      requireManager(actor, project);
+      requireActive(project);
+      checkVersion(project.version, input.version);
+      const { version, ...patch } = input;
+      checkDates(
+        patch.startDate ?? project.startDate,
+        patch.endDate ?? project.endDate,
+      );
+      Object.assign(project, patch);
+      await saveProject(this.projects, this.clock, project, version);
+      return projectView(project, actor);
+    });
   }
 }
 
@@ -102,15 +105,18 @@ export class ArchiveProjectHandler {
   constructor(
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
   ) {}
   async execute({ actor, id }: ArchiveProjectCommand) {
-    const status = 'archived';
-    const project = await loadProject(this.projects, id, actor);
-    if (project.status === status)
-      fail('PROJECT_ARCHIVED', 'Invalid project status');
-    project.status = status;
-    await saveProject(this.projects, this.clock, project);
-    return projectView(project, actor);
+    return this.uow.run(async () => {
+      const status = 'archived';
+      const project = await loadProject(this.projects, id, actor);
+      if (project.status === status)
+        fail('PROJECT_ARCHIVED', 'Invalid project status');
+      project.status = status;
+      await saveProject(this.projects, this.clock, project);
+      return projectView(project, actor);
+    });
   }
 }
 
@@ -118,15 +124,18 @@ export class RestoreProjectHandler {
   constructor(
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
   ) {}
   async execute({ actor, id }: RestoreProjectCommand) {
-    const status = 'active';
-    const project = await loadProject(this.projects, id, actor);
-    if (project.status === status)
-      fail('PROJECT_NOT_ARCHIVED', 'Invalid project status');
-    project.status = status;
-    await saveProject(this.projects, this.clock, project);
-    return projectView(project, actor);
+    return this.uow.run(async () => {
+      const status = 'active';
+      const project = await loadProject(this.projects, id, actor);
+      if (project.status === status)
+        fail('PROJECT_NOT_ARCHIVED', 'Invalid project status');
+      project.status = status;
+      await saveProject(this.projects, this.clock, project);
+      return projectView(project, actor);
+    });
   }
 }
 
@@ -134,14 +143,17 @@ export class DeleteProjectHandler {
   constructor(
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
   ) {}
   async execute({ actor, id }: DeleteProjectCommand) {
-    const project = await loadProject(this.projects, id, actor);
-    if (project.status !== 'archived')
-      fail('PROJECT_NOT_ARCHIVED', 'Project must be archived');
-    project.deletedAt = this.clock.now();
-    await saveProject(this.projects, this.clock, project);
-    return null;
+    return this.uow.run(async () => {
+      const project = await loadProject(this.projects, id, actor);
+      if (project.status !== 'archived')
+        fail('PROJECT_NOT_ARCHIVED', 'Project must be archived');
+      project.deletedAt = this.clock.now();
+      await saveProject(this.projects, this.clock, project);
+      return null;
+    });
   }
 }
 

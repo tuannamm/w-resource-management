@@ -76,6 +76,7 @@ function setup() {
     save: jest.fn(async () => true),
     nextApprovalRevision: async () => 1,
     lockManager: jest.fn(async () => true),
+    lockActiveForTask: jest.fn(async () => true),
   };
   const tasks: TaskRepository = {
     find: jest.fn(async () => structuredClone(task)),
@@ -115,7 +116,9 @@ describe('real DTOs passed to resource handlers', () => {
   it('preserves omitted project fields when only name is patched', async () => {
     const { projects, project } = setup();
     const input = parse(ProjectPatchDto, { name: 'New name' });
-    const result = await new UpdateProjectHandler(projects, clock).execute(
+    const result = await new UpdateProjectHandler(projects, clock, {
+      run: (fn) => fn(),
+    }).execute(
       new UpdateProjectCommand(actor, project.id, input),
     );
     const expected = {
@@ -143,7 +146,14 @@ describe('real DTOs passed to resource handlers', () => {
         }),
       ),
     );
-    await new CreateTaskHandler(projects, tasks, clock, ids).execute(
+    await new CreateTaskHandler(
+      projects,
+      tasks,
+      clock,
+      ids,
+      { run: (fn) => fn() },
+      { publish: jest.fn() },
+    ).execute(
       new CreateTaskCommand(
         actor,
         project.id,

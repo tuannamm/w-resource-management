@@ -5,6 +5,7 @@ import type {
   Page,
   ProjectFilter,
   ProjectRepository,
+  ProjectTaskLockExpectation,
 } from '../../../application/ports/resource.ports';
 import {
   PROJECT_NAME_COLLATION,
@@ -214,6 +215,30 @@ export class MongoProjectRepository implements ProjectRepository {
         managerId: expectedManagerId,
       },
       { $inc: { managerLockSeq: 1 } },
+      session ? { session } : undefined,
+    );
+    return result.matchedCount === 1;
+  }
+  async lockActiveForTask(
+    projectId: string,
+    expectation: ProjectTaskLockExpectation,
+  ): Promise<boolean> {
+    const session = this.uow?.currentSession();
+    const filter: Record<string, unknown> = {
+      _id: projectId as any,
+      deletedAt: null,
+      status: 'active',
+      version: expectation.expectedVersion,
+    };
+    if (expectation.assigneeId) {
+      filter.$or = [
+        { managerId: expectation.assigneeId },
+        { 'members.userId': expectation.assigneeId },
+      ];
+    }
+    const result = await this.model.collection.updateOne(
+      filter,
+      { $inc: { taskLockSeq: 1 } },
       session ? { session } : undefined,
     );
     return result.matchedCount === 1;

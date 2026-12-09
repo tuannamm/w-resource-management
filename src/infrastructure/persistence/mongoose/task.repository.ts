@@ -118,6 +118,7 @@ export class MongoTaskRepository implements TaskRepository {
   async findByIdempotency(actorId: string, key: string): Promise<Task | null> {
     const document = await this.model
       .findOne({ createdBy: actorId, idempotencyKey: key })
+      .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
     return document ? fromDocument<Task>(document) : null;
@@ -186,6 +187,11 @@ export class MongoTaskRepository implements TaskRepository {
     return result.seq;
   }
   async create(task: Task): Promise<void> {
+    const session = this.uow?.currentSession();
+    if (session) {
+      await this.model.create([toDocument(task)], { session });
+      return;
+    }
     await this.model.create(toDocument(task));
   }
   async save(task: Task, expectedVersion: number): Promise<boolean> {
@@ -206,6 +212,7 @@ export class MongoTaskRepository implements TaskRepository {
         status: { $ne: 'done' },
         deletedAt: null,
       })
+      .session(this.uow?.currentSession() ?? null)
       .exec();
   }
   async reassignOpen(
@@ -221,6 +228,7 @@ export class MongoTaskRepository implements TaskRepository {
           $set: { assigneeId: newAssigneeId, updatedAt: now },
           $inc: { version: 1 },
         },
+        { session: this.uow?.currentSession() },
       )
       .exec();
     return result.modifiedCount;
