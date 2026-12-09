@@ -30,12 +30,6 @@ import {
 } from '../src/application/time-tracking/time-tracking.queries';
 import { sheetMinutes } from '../src/application/time-tracking/review-command.handlers';
 import { timeEntryListSpec, timesheetListSpec } from '../src/bootstrap/list-specs';
-import {
-  PROJECT_TIMESHEET_MODEL_MIGRATION_ID,
-  PROJECT_TIMESHEET_WIPED_COLLECTIONS,
-  ResetProjectTimesheetModelMigration,
-} from '../src/infrastructure/persistence/mongoose/migrations/reset-project-timesheet-model.migration';
-import { RESOURCE_MIGRATIONS_COLLECTION } from '../src/infrastructure/persistence/mongoose/migrations/reset-legacy-pending-approvals.migration';
 import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
 import { MongooseBudgetRepository } from '../src/infrastructure/persistence/mongoose/time-tracking/mongoose-budget.repository';
@@ -1164,7 +1158,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
       ).rejects.toMatchObject({ code: 'TIMESHEET_NOT_SUBMITTED' });
     });
 
-    it('B4/B5: startup drops legacy user/week indexes before creating unique project/week index so two projects can submit same week', async () => {
+    it('B4/B5: startup creates unique project/week index on clean database so two projects can submit same week', async () => {
       const dbName = `bt6_upgrade_${randomUUID().replaceAll('-', '')}`;
       const mongoUri = new URL(process.env.TIME_TRACKING_MONGO_URI!);
       mongoUri.pathname = `/${dbName}`;
@@ -1210,17 +1204,6 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
       let app: Awaited<ReturnType<typeof NestFactory.create>> | undefined;
       try {
         const seedDb = seedConn.db!;
-        const legacySheets = seedDb.collection('timesheets');
-        await legacySheets.createIndex({ userId: 1, weekStart: 1 }, { unique: true });
-        await legacySheets.createIndex({ userId: 1, weekStart: 1, _id: 1 });
-        await legacySheets.createIndex({ weekStart: 1, _id: 1 });
-        await legacySheets.insertMany([
-          { _id: 'old-ts-1', userId: 'u1', weekStart: WEEK, status: 'submitted' } as never,
-          { _id: 'old-ts-2', userId: 'u2', weekStart: WEEK, status: 'draft' } as never,
-        ]);
-        const legacyEntries = seedDb.collection('time_entries');
-        await legacyEntries.createIndex({ userId: 1, weekStart: 1 });
-        await legacyEntries.insertOne({ _id: 'old-e-1', userId: 'u1', weekStart: WEEK } as never);
 
         const suffix = randomUUID().slice(0, 8);
         const upgradeEnv = {
@@ -1247,9 +1230,6 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
         await app.init();
 
         const sheetIndexes = await seedDb.collection('timesheets').indexes();
-        expect(sheetIndexes.map((i) => i.name)).not.toContain('userId_1_weekStart_1');
-        expect(sheetIndexes.map((i) => i.name)).not.toContain('userId_1_weekStart_1__id_1');
-        expect(sheetIndexes.map((i) => i.name)).not.toContain('weekStart_1__id_1');
         expect(sheetIndexes).toEqual(
           expect.arrayContaining([
             expect.objectContaining({
@@ -1258,12 +1238,19 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
             }),
           ]),
         );
-        const entryIndexes = await seedDb.collection('time_entries').indexes();
-        expect(entryIndexes.map((i) => i.name)).not.toContain('userId_1_weekStart_1');
-
-        // Rerunnable migration is a safe no-op
-        const rerun = await app.get(ResetProjectTimesheetModelMigration).run();
-        expect(rerun.applied).toBe(false);
+        for (const col of [
+          'projects',
+          'tasks',
+          'project_list_view',
+          'task_list_view',
+          'time_entries',
+          'budget_reservations',
+        ]) {
+          expect((await seedDb.collection(col).indexes()).length).toBeGreaterThan(1);
+        }
+        expect(
+          await seedDb.listCollections({ name: 'resource_migrations' }).toArray(),
+        ).toEqual([]);
 
         // Two distinct projects can submit the exact same week without E11000 / CONCURRENT_UPDATE
         const uowUp = new UnitOfWork(seedConn);
@@ -1412,55 +1399,5 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
         limit: 5,
       });
     }, 60_000);
-  });
-
-  describe('data wipe migration (BT-D10)', () => {
-    it('deletes project, task, entry, timesheet, reservation and view rows once', async () => {
-      const wipeConnection = await createConnection(process.env.TIME_TRACKING_MONGO_URI!, {
-        dbName: `bt1_wipe_${randomUUID()}`,
-      }).asPromise();
-      try {
-        const wdb = wipeConnection.db!;
-        for (const name of PROJECT_TIMESHEET_WIPED_COLLECTIONS)
-          await wdb.collection(name).insertMany([{ _id: randomUUID() }, { _id: randomUUID() }] as never[]);
-        await wdb.collection('users').insertOne({ _id: 'keep' } as never);
-        const wipeUow = new UnitOfWork(wipeConnection);
-        const migration = new ResetProjectTimesheetModelMigration(wipeConnection, wipeUow);
-        const first = await migration.run();
-        expect(first.applied).toBe(true);
-        expect(first.deleted).toMatchObject(
-          Object.fromEntries(PROJECT_TIMESHEET_WIPED_COLLECTIONS.map((n) => [n, 2])),
-        );
-        for (const name of PROJECT_TIMESHEET_WIPED_COLLECTIONS)
-          expect(await wdb.collection(name).countDocuments()).toBe(0);
-        expect(await wdb.collection('users').countDocuments()).toBe(1);
-        expect(
-          await wdb.collection(RESOURCE_MIGRATIONS_COLLECTION).findOne({ _id: PROJECT_TIMESHEET_MODEL_MIGRATION_ID as never }),
-        ).toBeTruthy();
-        // marker: data created afterwards survives another start and concurrent starts
-        await wdb.collection('projects').insertOne({ _id: 'new' } as never);
-        const again = await Promise.all([migration.run(), migration.run()]);
-        expect(again.every((r) => !r.applied)).toBe(true);
-        expect(await wdb.collection('projects').countDocuments()).toBe(1);
-      } finally {
-        await wipeConnection.dropDatabase();
-        await wipeConnection.close();
-      }
-    });
-    it('applies exactly once when started concurrently', async () => {
-      const c = await createConnection(process.env.TIME_TRACKING_MONGO_URI!, {
-        dbName: `bt1_wipe2_${randomUUID()}`,
-      }).asPromise();
-      try {
-        await c.db!.collection('projects').insertOne({ _id: 'old' } as never);
-        const m = new ResetProjectTimesheetModelMigration(c, new UnitOfWork(c));
-        const results = await Promise.all([m.run(), m.run(), m.run()]);
-        expect(results.filter((r) => r.applied)).toHaveLength(1);
-        expect(await c.db!.collection('projects').countDocuments()).toBe(0);
-      } finally {
-        await c.dropDatabase();
-        await c.close();
-      }
-    });
   });
 });

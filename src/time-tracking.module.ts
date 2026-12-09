@@ -41,24 +41,28 @@ import { TimeTrackingController } from './presentation/tcp/time-tracking/time-tr
         new MongooseProjectFactsAdapter(connection),
     },
     {
-      provide: MongooseTimeTrackingRepository,
-      inject: [getDatabaseConnectionToken(), UnitOfWork],
-      useFactory: (connection: DatabaseConnection, uow: UnitOfWork) =>
-        new MongooseTimeTrackingRepository(connection, uow),
-    },
-    {
       provide: TimeTrackingRepository,
-      useExisting: MongooseTimeTrackingRepository,
-    },
-    {
-      provide: MongooseBudgetRepository,
       inject: [getDatabaseConnectionToken(), UnitOfWork],
-      useFactory: (connection: DatabaseConnection, uow: UnitOfWork) =>
-        new MongooseBudgetRepository(connection, uow),
+      useFactory: async (
+        connection: DatabaseConnection,
+        uow: UnitOfWork,
+      ) => {
+        const repository = new MongooseTimeTrackingRepository(connection, uow);
+        await repository.ensureIndexes();
+        return repository;
+      },
     },
     {
       provide: BudgetRepository,
-      useExisting: MongooseBudgetRepository,
+      inject: [getDatabaseConnectionToken(), UnitOfWork],
+      useFactory: async (
+        connection: DatabaseConnection,
+        uow: UnitOfWork,
+      ) => {
+        const repository = new MongooseBudgetRepository(connection, uow);
+        await repository.ensureIndexes();
+        return repository;
+      },
     },
     DiscoveredApprovalStatusClient,
     {
@@ -125,8 +129,6 @@ import { TimeTrackingController } from './presentation/tcp/time-tracking/time-tr
   exports: [
     TimeTrackingRepository,
     BudgetRepository,
-    MongooseTimeTrackingRepository,
-    MongooseBudgetRepository,
     Clock,
     UserLabelReaderPort,
   ],

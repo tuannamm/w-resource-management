@@ -9,7 +9,7 @@ import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import * as amqp from 'amqplib';
-import { createConnection, type Collection, type Connection } from 'mongoose';
+import type { Collection, Connection } from 'mongoose';
 import {
   UnitOfWork,
   getDatabaseConnectionToken,
@@ -62,16 +62,6 @@ import {
   PROJECT_LIST_VIEW_COLLECTION,
   TASK_LIST_VIEW_COLLECTION,
 } from '../src/infrastructure/persistence/mongoose/list-views/list-view.schemas';
-import {
-  LIST_VIEWS_REBUILD_MIGRATION_ID,
-  ListViewsRebuilder,
-} from '../src/infrastructure/persistence/mongoose/list-views/list-views.rebuilder';
-import { RebuildListViewsMigration } from '../src/infrastructure/persistence/mongoose/migrations/rebuild-list-views.migration';
-import { PROJECT_TIMESHEET_MODEL_MIGRATION_ID } from '../src/infrastructure/persistence/mongoose/migrations/reset-project-timesheet-model.migration';
-import {
-  LEGACY_PENDING_APPROVALS_MIGRATION_ID,
-  RESOURCE_MIGRATIONS_COLLECTION,
-} from '../src/infrastructure/persistence/mongoose/migrations/reset-legacy-pending-approvals.migration';
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -144,11 +134,9 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
   let commandBus: CommandBus;
   let queryBus: QueryBus;
   let projector: ListViewProjector;
-  let rebuilder: ListViewsRebuilder;
   let projectViews: Collection<Record<string, any>>;
   let taskViews: Collection<Record<string, any>>;
   let inbox: Collection;
-  const extraConnections: Connection[] = [];
 
   async function publishEvent(
     routingKey: string,
@@ -197,7 +185,6 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       RABBITMQ_RETRY_DELAYS_MS: 'none',
       USERS_COLLECTION: 'users',
       USERS_ID_FIELD: 'keycloakUserId',
-      APPROVAL_COLLECTION: 'approval_requests',
     });
 
     amqpConn = await amqp.connect(rabbitUri);
@@ -220,7 +207,6 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     commandBus = app.get(CommandBus);
     queryBus = app.get(QueryBus);
     projector = app.get(LIST_VIEW_PROJECTOR);
-    rebuilder = app.get(ListViewsRebuilder);
     projectViews = connection.db!.collection(PROJECT_LIST_VIEW_COLLECTION);
     taskViews = connection.db!.collection(TASK_LIST_VIEW_COLLECTION);
     inbox = connection.db!.collection(INBOX_COLLECTION);
@@ -228,10 +214,6 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
 
   afterAll(async () => {
     try {
-      for (const extra of extraConnections) {
-        await extra.dropDatabase().catch(() => undefined);
-        await extra.close().catch(() => undefined);
-      }
       await connection?.dropDatabase().catch(() => undefined);
       await app?.close();
     } finally {
@@ -264,10 +246,8 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       'tasks',
       'task_counters',
       'users',
-      'approval_requests',
       PROJECT_LIST_VIEW_COLLECTION,
       TASK_LIST_VIEW_COLLECTION,
-      RESOURCE_MIGRATIONS_COLLECTION,
       OUTBOX_COLLECTION,
       INBOX_COLLECTION,
     ]) {
@@ -898,299 +878,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     expect(await queueCount(dlq)).toBe(0);
   });
 
-  it('rebuilds views manually (idempotent & repairs drift) and runs one-time startup RebuildListViewsMigration after legacy migration', async () => {
-    // 1. Manual rebuildAll repairs drift & is idempotent without emitting outbox events
-    const pmId = randomUUID();
-    const memId = randomUUID();
-    const now = new Date('2026-12-09T08:00:00.000Z');
-    const projId = randomUUID();
-    const taskId = randomUUID();
-    await connection.db!.collection('users').insertMany([
-      { keycloakUserId: pmId, displayName: 'Rebuild PM', username: 'rpm' },
-      { keycloakUserId: memId, displayName: '', username: 'rmem_fallback' },
-    ]);
-    await connection.db!.collection<any>('projects').insertOne({
-      _id: projId,
-      key: 'RBLD',
-      name: 'Rebuild Source',
-      status: 'active',
-      managerId: pmId,
-      managerAssignedBy: pmId,
-      managerAssignedAt: now,
-      members: [{ userId: memId, addedBy: pmId, addedAt: now }],
-      createdBy: pmId,
-      createdAt: now,
-      updatedAt: now,
-      version: 3,
-      deletedAt: null,
-    });
-    await connection.db!.collection<any>('tasks').insertOne({
-      _id: taskId,
-      projectId: projId,
-      number: 1,
-      title: 'Rebuild Task',
-      status: 'in_review',
-      priority: 'high',
-      assigneeId: memId,
-      reporterId: pmId,
-      labels: [],
-      createdBy: pmId,
-      createdAt: now,
-      updatedAt: new Date('2026-12-09T09:00:00.000Z'),
-      version: 2,
-      deletedAt: null,
-    });
-    await connection.db!.collection<any>('approval_requests').insertOne({
-      _id: 'req-rebuild-1',
-      subject: { type: 'task', id: taskId, label: 'Rebuild Task' },
-      approvers: [pmId],
-      status: 'pending',
-      createdAt: now,
-      updatedAt: now,
-    });
-    // Seed drifted/stale view docs
-    await projectViews.insertOne({ _id: 'stale-proj' } as any);
-    await taskViews.insertOne({ _id: 'stale-task' } as any);
-
-    const r1 = await rebuilder.rebuildAll();
-    const r2 = await rebuilder.rebuildAll();
-    expect(r1).toEqual({ projectsRebuilt: 1, tasksRebuilt: 1 });
-    expect(r2).toEqual({ projectsRebuilt: 1, tasksRebuilt: 1 });
-    expect(await projectViews.findOne({ _id: 'stale-proj' })).toBeNull();
-    expect(await taskViews.findOne({ _id: 'stale-task' })).toBeNull();
-    expect(await projectViews.findOne({ _id: projId })).toMatchObject({
-      name: 'Rebuild Source',
-      managerName: 'Rebuild PM',
-      memberCount: 2,
-      participantIds: [pmId, memId],
-      taskCounts: { todo: 0, in_progress: 0, in_review: 1, done: 0 },
-      lastActivityAt: new Date('2026-12-09T09:00:00.000Z'),
-      sourceVersion: 3,
-    });
-    expect(await taskViews.findOne({ _id: taskId })).toMatchObject({
-      projectName: 'Rebuild Source',
-      key: 'RBLD-1',
-      assigneeName: 'rmem_fallback',
-      approval: { pending: true, approverIds: [pmId] },
-      sourceVersion: 2,
-    });
-    expect(
-      await connection.db!.collection(OUTBOX_COLLECTION).countDocuments(),
-    ).toBe(0);
-
-    // 2. Startup AppModule migration runs once after ResetLegacyPendingApprovalsMigration & concurrent startup runs once
-    const freshUri = new URL(process.env.W1_MONGO_URI!);
-    freshUri.pathname = `/rv2_boot_${randomUUID().replaceAll('-', '')}`;
-    const freshConn = await createConnection(freshUri.toString()).asPromise();
-    extraConnections.push(freshConn);
-    const legacyTaskId = randomUUID();
-    const doneTaskId = randomUUID();
-    const deletedTaskId = randomUUID();
-    await freshConn.db!.collection<any>('users').insertOne({
-      keycloakUserId: pmId,
-      displayName: 'Boot PM',
-      username: 'bootpm',
-    });
-    await freshConn.db!.collection<any>('projects').insertOne({
-      _id: projId,
-      key: 'BOOT',
-      name: 'Boot Project',
-      status: 'active',
-      managerId: pmId,
-      managerAssignedBy: pmId,
-      managerAssignedAt: now,
-      members: [],
-      createdBy: pmId,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    });
-    await freshConn.db!.collection<any>('tasks').insertMany([
-      {
-        _id: legacyTaskId,
-        projectId: projId,
-        number: 1,
-        title: 'Legacy review',
-        status: 'in_review',
-        priority: 'medium',
-        assigneeId: null,
-        reporterId: pmId,
-        labels: [],
-        createdBy: pmId,
-        createdAt: now,
-        updatedAt: now,
-        version: 1,
-        deletedAt: null,
-      },
-      {
-        _id: doneTaskId,
-        projectId: projId,
-        number: 2,
-        title: 'Done task',
-        status: 'done',
-        priority: 'low',
-        assigneeId: pmId,
-        reporterId: pmId,
-        labels: [],
-        createdBy: pmId,
-        createdAt: now,
-        updatedAt: now,
-        version: 2,
-        deletedAt: null,
-      },
-      {
-        _id: deletedTaskId,
-        projectId: projId,
-        number: 3,
-        title: 'Deleted task',
-        status: 'todo',
-        priority: 'low',
-        assigneeId: null,
-        reporterId: pmId,
-        labels: [],
-        createdBy: pmId,
-        createdAt: now,
-        updatedAt: now,
-        version: 1,
-        deletedAt: now,
-      },
-    ]);
-    await freshConn.db!.collection<any>('approval_requests').insertOne({
-      _id: 'req-done',
-      subject: { type: 'task', id: doneTaskId, label: 'Done task' },
-      approvers: [pmId],
-      status: 'approved',
-      createdAt: now,
-      updatedAt: now,
-    });
-
-    // The wipe migration is covered by its own suite; here its marker is already set.
-    await freshConn.db!.collection(RESOURCE_MIGRATIONS_COLLECTION).insertOne({
-      _id: PROJECT_TIMESHEET_MODEL_MIGRATION_ID,
-      appliedAt: new Date(),
-    } as any);
-    const prevMongoUri = process.env.MONGODB_URI;
-    process.env.MONGODB_URI = freshUri.toString();
-    const bootRegistry = await startFakeRegistry();
-    const bootApp = await NestFactory.create(
-      AppModule.forRoot({
-        env: {
-          SERVICE_NAME: 'w-resource-management',
-          PORT: String(await freePort()),
-          HEALTH_PORT: String(await freePort()),
-          REGISTRY_URL: `http://127.0.0.1:${bootRegistry.port}`,
-          MONGODB_URI: freshUri.toString(),
-          RABBITMQ_URI: process.env.RESOURCE_INTEGRATION_RABBITMQ_URI!,
-          RABBITMQ_QUEUE: `rv2-boot-${randomUUID().slice(0, 8)}`,
-          RABBITMQ_EXCHANGE: `pm.events.rv2boot.${randomUUID().slice(0, 8)}`,
-        },
-        relay: { intervalMs: 60_000 },
-        authorizationChecker: allowNonSeniorManagerChecker,
-      }),
-      { logger: false, abortOnError: false },
-    );
-
-    try {
-      await bootApp.init();
-      const bootProjViews = freshConn.db!.collection<any>(
-        PROJECT_LIST_VIEW_COLLECTION,
-      );
-      const bootTaskViews = freshConn.db!.collection<any>(
-        TASK_LIST_VIEW_COLLECTION,
-      );
-      // Legacy in_review task was reset to in_progress BEFORE list views were rebuilt
-      expect(await bootTaskViews.findOne({ _id: legacyTaskId })).toMatchObject({
-        status: 'in_progress',
-        sourceVersion: 2,
-        approval: null,
-      });
-      expect(await bootTaskViews.findOne({ _id: doneTaskId })).toMatchObject({
-        status: 'done',
-        assigneeName: 'Boot PM',
-        approval: {
-          pending: false,
-          requestId: 'req-done',
-          approverIds: [],
-        },
-      });
-      expect(await bootTaskViews.findOne({ _id: deletedTaskId })).toBeNull();
-      expect(await bootProjViews.findOne({ _id: projId })).toMatchObject({
-        taskCounts: { todo: 0, in_progress: 1, in_review: 0, done: 1 },
-      });
-      expect(
-        await freshConn.db!
-          .collection(RESOURCE_MIGRATIONS_COLLECTION)
-          .findOne({ _id: LEGACY_PENDING_APPROVALS_MIGRATION_ID as any }),
-      ).toBeTruthy();
-      expect(
-        await freshConn.db!
-          .collection(RESOURCE_MIGRATIONS_COLLECTION)
-          .findOne({ _id: LIST_VIEWS_REBUILD_MIGRATION_ID as any }),
-      ).toBeTruthy();
-      expect(
-        await freshConn.db!.collection(OUTBOX_COLLECTION).countDocuments(),
-      ).toBe(0);
-
-      // Rerun skips
-      const rerun = await bootApp.get(RebuildListViewsMigration).run();
-      expect(rerun).toEqual({
-        applied: false,
-        projectsRebuilt: 0,
-        tasksRebuilt: 0,
-      });
-    } finally {
-      process.env.MONGODB_URI = prevMongoUri;
-      await bootApp.close().catch(() => undefined);
-      await new Promise<void>((resolve) =>
-        bootRegistry.server.close(() => resolve()),
-      );
-    }
-
-    // 3. Concurrent two-replica migration applies exactly once
-    const concUri = new URL(process.env.W1_MONGO_URI!);
-    concUri.pathname = `/rv2_conc_${randomUUID().replaceAll('-', '')}`;
-    const c1 = await createConnection(concUri.toString()).asPromise();
-    const c2 = await createConnection(concUri.toString()).asPromise();
-    extraConnections.push(c1, c2);
-    await c1.db!.collection<any>('projects').insertOne({
-      _id: projId,
-      key: 'CONC',
-      name: 'Concurrent Rebuild',
-      status: 'active',
-      managerId: pmId,
-      managerAssignedBy: pmId,
-      managerAssignedAt: now,
-      members: [],
-      createdBy: pmId,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    });
-    const rOpts = {
-      usersCollection: 'users',
-      usersIdField: 'keycloakUserId',
-      approvalCollection: 'approval_requests',
-    };
-    const m1 = new RebuildListViewsMigration(
-      c1,
-      new ListViewsRebuilder(c1, rOpts),
-    );
-    const m2 = new RebuildListViewsMigration(
-      c2,
-      new ListViewsRebuilder(c2, rOpts),
-    );
-    const results = await Promise.all([m1.run(), m2.run()]);
-    expect(results.filter((r) => r.applied)).toEqual([
-      { applied: true, projectsRebuilt: 1, tasksRebuilt: 0 },
-    ]);
-    expect(results.filter((r) => !r.applied)).toEqual([
-      { applied: false, projectsRebuilt: 0, tasksRebuilt: 0 },
-    ]);
-  }, 60_000);
-
-  it('B2/S4: guards late/reordered user.profile_updated after sync writes & rebuild, applies same-ms profileVersion, and handles legacy users without profileVersion', async () => {
+  it('B2/S4: guards late/reordered user.profile_updated after sync writes, applies same-ms profileVersion, and handles legacy users without profileVersion', async () => {
     const pmId = randomUUID();
     const memId = randomUUID();
     const legacyId = randomUUID();
@@ -1239,21 +927,6 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       }),
     );
 
-    expect(await projectViews.findOne({ _id: p1.id })).toMatchObject({
-      managerName: 'PM Latest',
-      managerNameVersion: 5,
-    });
-    expect(await taskViews.findOne({ _id: t1.id })).toMatchObject({
-      assigneeName: 'Mem Latest',
-      assigneeNameVersion: 7,
-    });
-    expect(await taskViews.findOne({ _id: tLegacy.id })).toMatchObject({
-      assigneeName: 'Legacy User',
-      assigneeNameVersion: 0,
-    });
-
-    // Rebuild preserves exact profileVersions from users (including 0 for legacy)
-    await rebuilder.rebuildAll();
     expect(await projectViews.findOne({ _id: p1.id })).toMatchObject({
       managerName: 'PM Latest',
       managerNameVersion: 5,
@@ -1398,7 +1071,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     });
   }, 30_000);
 
-  it('B3/S4: derives approverIds from current PM, survives SetProjectManager race & same-ms rounds, and matches rebuild on auto-approve & post-PM-change', async () => {
+  it('B3/S4: derives approverIds from current PM, survives SetProjectManager race & same-ms rounds, and keeps approval state across auto-approve & post-PM-change', async () => {
     const pm1Id = randomUUID();
     const pm2Id = randomUUID();
     const pm3Id = randomUUID();
@@ -1456,18 +1129,6 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       },
     });
 
-    // Seed approval_requests source doc so rebuild test sees accurate source records too
-    await connection.db!.collection<any>('approval_requests').insertMany([
-      {
-        _id: 'req-r1',
-        subject: { type: 'task', id: tRace.id, label: 'Race Task' },
-        approvers: [pm1Id],
-        status: 'pending',
-        createdAt: new Date('2026-12-09T10:00:00.000Z'),
-        updatedAt: new Date('2026-12-09T10:00:00.000Z'),
-      },
-    ]);
-
     // 2. Round 1 rejected -> Round 2 in_review -> SAME-MS created succeeds; stale Round 1 rejected/created ignored
     const sameMs = '2026-12-09T10:05:00.000Z';
     await publishEvent('approval_request.rejected', {
@@ -1489,12 +1150,6 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       const row = await taskViews.findOne({ _id: tRace.id });
       return row?.status === 'in_progress' ? row : null;
     });
-    await connection.db!
-      .collection<any>('approval_requests')
-      .updateOne(
-        { _id: 'req-r1' },
-        { $set: { status: 'rejected', updatedAt: new Date(sameMs) } },
-      );
 
     await commandBus.execute(
       new ChangeTaskStatusCommand(mem, tRace.id, 'in_review'),
@@ -1592,240 +1247,27 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       return row?.status === 'done' ? row : null;
     });
 
-    await connection.db!.collection<any>('approval_requests').insertMany([
-      {
-        _id: 'req-r2',
-        subject: { type: 'task', id: tRace.id, label: 'Race Task' },
-        approvers: [pm2Id],
-        status: 'approved',
-        createdAt: new Date(sameMs),
-        updatedAt: new Date('2026-12-09T10:06:00.000Z'),
-      },
-      {
-        _id: 'req-auto',
-        subject: { type: 'task', id: tAuto.id, label: 'Auto Approved Task' },
-        approvers: [pm1Id],
-        status: 'approved',
-        createdAt: new Date('2026-12-09T10:07:00.000Z'),
-        updatedAt: new Date('2026-12-09T10:07:00.000Z'),
-      },
-    ]);
-
     // Switch manager to pm3Id AFTER both tasks completed
     await commandBus.execute(new SetProjectManagerCommand(admin, p.id, pm3Id));
     const liveRaceRow = await taskViews.findOne({ _id: tRace.id });
     const liveAutoRow = await taskViews.findOne({ _id: tAuto.id });
-    expect(liveRaceRow?.approval).toEqual({
-      pending: false,
-      requestId: 'req-r2',
-      approverIds: [],
-    });
-    expect(liveAutoRow?.approval).toEqual({
-      pending: false,
-      requestId: 'req-auto',
-      approverIds: [],
-    });
-
-    await rebuilder.rebuildAll();
-    expect(await taskViews.findOne({ _id: tRace.id })).toMatchObject({
-      approval: liveRaceRow?.approval,
+    expect(liveRaceRow).toMatchObject({
+      approval: {
+        pending: false,
+        requestId: 'req-r2',
+        approverIds: [],
+      },
       decidedRequestIds: ['req-r1', 'req-r2'],
     });
-    expect(await taskViews.findOne({ _id: tAuto.id })).toMatchObject({
-      approval: liveAutoRow?.approval,
+    expect(liveAutoRow).toMatchObject({
+      approval: {
+        pending: false,
+        requestId: 'req-auto',
+        approverIds: [],
+      },
       decidedRequestIds: ['req-auto'],
     });
   }, 30_000);
-
-  it('B4/M2: rebuilds chunked safely under concurrent live writes on empty views and coordinates two slow instances without crashing', async () => {
-    const pmId = randomUUID();
-    const memId = randomUUID();
-    const admin = { userId: pmId, permissions: new Set(['projects:manage-all']) };
-
-    const p1 = await commandBus.execute(
-      new CreateProjectCommand(admin, {
-        key: 'CONC1',
-        name: '$100 Budget Alpha',
-        managerId: pmId,
-      }),
-    );
-    const p2 = await commandBus.execute(
-      new CreateProjectCommand(admin, {
-        key: 'CONC2',
-        name: 'Member Race Beta',
-        managerId: pmId,
-      }),
-    );
-    const p3 = await commandBus.execute(
-      new CreateProjectCommand(admin, {
-        key: 'CONC3',
-        name: 'Task Count Gamma',
-        managerId: pmId,
-      }),
-    );
-    const t2 = await commandBus.execute(
-      new CreateTaskCommand(admin, p2.id, { title: 'Task In Beta' }),
-    );
-    const t3 = await commandBus.execute(
-      new CreateTaskCommand(admin, p3.id, { title: '$50 Initial Task' }),
-    );
-    // Insert malformed legacy date string in approval_requests (M2)
-    await connection.db!.collection<any>('approval_requests').insertOne({
-      _id: 'req-bad-date',
-      subject: { type: 'task', id: t3.id, label: t3.title },
-      approvers: [pmId],
-      status: 'approved',
-      createdAt: 'not-a-date',
-      updatedAt: 'also-bad',
-    });
-
-    // Wipe both view collections (empty-view Read-A-Write-B race!)
-    await projectViews.deleteMany({});
-    await taskViews.deleteMany({});
-
-    let injected = false;
-    let pNewId: string | undefined;
-    const concRebuilder = new ListViewsRebuilder(connection, {
-      usersCollection: 'users',
-      usersIdField: 'keycloakUserId',
-      approvalCollection: 'approval_requests',
-      batchSize: 2,
-      beforeBatchUpsert: async () => {
-        if (injected) return;
-        injected = true;
-        // Concurrent live writes while views are EMPTY and rebuild holds batch 0 snapshot!
-        await commandBus.execute(
-          new UpdateProjectCommand(admin, p1.id, { name: 'Live V2 Name' }),
-        );
-        await commandBus.execute(
-          new AddProjectMemberCommand(admin, p2.id, memId),
-        );
-        await commandBus.execute(
-          new CreateTaskCommand(admin, p3.id, { title: 'Concurrent Task' }),
-        );
-        await commandBus.execute(
-          new UpdateTaskCommand(admin, t3.id, { title: 'Live Task V2 Title' }),
-        );
-        const createdNew = await commandBus.execute(
-          new CreateProjectCommand(admin, {
-            key: 'CONC4',
-            name: 'Brand New During Rebuild',
-            managerId: pmId,
-          }),
-        );
-        pNewId = createdNew.id;
-      },
-    });
-
-    const concResult = await concRebuilder.rebuildAll();
-    expect(concResult.projectsRebuilt).toBeGreaterThanOrEqual(3);
-    expect(await projectViews.findOne({ _id: p1.id })).toMatchObject({
-      name: 'Live V2 Name',
-      sourceVersion: 2,
-    });
-    expect(await projectViews.findOne({ _id: p2.id })).toMatchObject({
-      memberCount: 2,
-      participantIds: [pmId, memId],
-    });
-    expect(await taskViews.findOne({ _id: t2.id })).toMatchObject({
-      participantIds: [pmId, memId],
-    });
-    expect(await projectViews.findOne({ _id: p3.id })).toMatchObject({
-      taskCounts: { todo: 2, in_progress: 0, in_review: 0, done: 0 },
-    });
-    expect(await taskViews.findOne({ _id: t3.id })).toMatchObject({
-      title: 'Live Task V2 Title',
-      sourceVersion: 2,
-      approval: { pending: false, requestId: 'req-bad-date', approverIds: [] },
-    });
-    expect(await projectViews.findOne({ _id: pNewId })).toMatchObject({
-      key: 'CONC4',
-      name: 'Brand New During Rebuild',
-    });
-
-    // Two-instance startup migration with slow Instance 1 (>350ms): Instance 2 skips without crashing!
-    const migrationsColl = connection.db!.collection(
-      RESOURCE_MIGRATIONS_COLLECTION,
-    );
-    await migrationsColl.deleteMany({});
-    await projectViews.deleteMany({});
-    await taskViews.deleteMany({});
-
-    let resolveEntered!: () => void;
-    const enteredBatch0 = new Promise<void>((r) => {
-      resolveEntered = r;
-    });
-    let releaseBatch0!: () => void;
-    const gateBatch0 = new Promise<void>((r) => {
-      releaseBatch0 = r;
-    });
-
-    const slowM1 = new RebuildListViewsMigration(
-      connection,
-      new ListViewsRebuilder(connection, {
-        usersCollection: 'users',
-        usersIdField: 'keycloakUserId',
-        approvalCollection: 'approval_requests',
-        batchSize: 2,
-        ownerId: 'replica-1',
-        afterBatch: async ({ batchIndex }) => {
-          if (batchIndex === 0) {
-            resolveEntered();
-            await gateBatch0;
-          }
-        },
-      }),
-    );
-    const fastM2 = new RebuildListViewsMigration(
-      connection,
-      new ListViewsRebuilder(connection, {
-        usersCollection: 'users',
-        usersIdField: 'keycloakUserId',
-        approvalCollection: 'approval_requests',
-        batchSize: 2,
-        ownerId: 'replica-2',
-      }),
-    );
-
-    const m1Promise = slowM1.run();
-    await enteredBatch0;
-    await delay(350);
-    const m2Res = await fastM2.run();
-    expect(m2Res).toEqual({
-      applied: false,
-      projectsRebuilt: 0,
-      tasksRebuilt: 0,
-    });
-    releaseBatch0();
-    const m1Res = await m1Promise;
-    expect(m1Res.applied).toBe(true);
-    expect(
-      await migrationsColl.findOne({
-        _id: LIST_VIEWS_REBUILD_MIGRATION_ID as any,
-      }),
-    ).toBeTruthy();
-
-    // Expired lease recovery: stale lease doc is stolen atomically by a fresh instance
-    await migrationsColl.deleteMany({});
-    await migrationsColl.insertOne({
-      _id: '2026-12-rebuild-list-views:lease' as any,
-      ownerId: 'crashed-replica',
-      acquiredAt: new Date(Date.now() - 120_000),
-      heartbeatAt: new Date(Date.now() - 120_000),
-      expiresAt: new Date(Date.now() - 60_000),
-    });
-    const m3 = new RebuildListViewsMigration(
-      connection,
-      new ListViewsRebuilder(connection, {
-        usersCollection: 'users',
-        usersIdField: 'keycloakUserId',
-        approvalCollection: 'approval_requests',
-        ownerId: 'replica-3',
-      }),
-    );
-    const m3Res = await m3.run();
-    expect(m3Res.applied).toBe(true);
-  }, 45_000);
 
   it('S3: UpdateTaskHandler serializes with concurrent ArchiveProjectHandler and rejected approval skips archived/deleted projects', async () => {
     const pmId = randomUUID();
@@ -1936,136 +1378,6 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       inbox.findOne({ _id: `w-resource-management:${rejDeletedEvt}` as any }),
     );
     expect(await taskRepo.find(t.id)).toMatchObject({ status: 'in_review' });
-  }, 30_000);
-
-  it('R1: rebuild never clears a concurrent live approval_request.created on equal sourceVersion or initially empty views (real Mongo rs0 + RabbitMQ)', async () => {
-    const pmId = randomUUID();
-    const admin = { userId: pmId, permissions: new Set(['projects:manage-all']) };
-
-    const p = await commandBus.execute(
-      new CreateProjectCommand(admin, {
-        key: 'R1R',
-        name: 'Residual R1 Project',
-        managerId: pmId,
-      }),
-    );
-    const tLive = await commandBus.execute(
-      new CreateTaskCommand(admin, p.id, { title: 'Live Populated View Task' }),
-    );
-    const tEmpty = await commandBus.execute(
-      new CreateTaskCommand(admin, p.id, { title: 'Empty View Task' }),
-    );
-    await commandBus.execute(
-      new ChangeTaskStatusCommand(admin, tLive.id, 'in_progress'),
-    );
-    await commandBus.execute(
-      new ChangeTaskStatusCommand(admin, tLive.id, 'in_review'),
-    );
-    await commandBus.execute(
-      new ChangeTaskStatusCommand(admin, tEmpty.id, 'in_progress'),
-    );
-    await commandBus.execute(
-      new ChangeTaskStatusCommand(admin, tEmpty.id, 'in_review'),
-    );
-
-    // Part 1: existing task_list_view row receives live approval_request.created between rebuild read and bulkWrite (equal sourceVersion)
-    let injectedLive = false;
-    const populatedRebuilder = new ListViewsRebuilder(connection, {
-      usersCollection: 'users',
-      usersIdField: 'keycloakUserId',
-      approvalCollection: 'approval_requests',
-      beforeBatchUpsert: async () => {
-        if (injectedLive) return;
-        injectedLive = true;
-        await connection.db!.collection<any>('approval_requests').insertOne({
-          _id: 'req-r1-live',
-          subject: { type: 'task', id: tLive.id, label: tLive.title },
-          approvers: [pmId],
-          status: 'pending',
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-        await publishEvent('approval_request.created', {
-          id: randomUUID(),
-          type: 'approval_request',
-          action: 'created',
-          version: 1,
-          source: 'w-manage-approval',
-          occurredAt: new Date().toISOString(),
-          correlationId: randomUUID(),
-          actor: { type: 'user', id: pmId },
-          data: {
-            requestId: 'req-r1-live',
-            subject: { type: 'task', id: tLive.id },
-          },
-        });
-        await until(async () => {
-          const row = await taskViews.findOne({ _id: tLive.id });
-          return row?.approval?.pending === true ? row : null;
-        });
-      },
-    });
-    await populatedRebuilder.rebuildAll();
-    expect(await taskViews.findOne({ _id: tLive.id })).toMatchObject({
-      status: 'in_review',
-      sourceVersion: 3,
-      approval: {
-        pending: true,
-        requestId: 'req-r1-live',
-        approverIds: [pmId],
-      },
-    });
-
-    // Part 2: initially empty view + concurrent approval_request.created during rebuild
-    await taskViews.deleteMany({ _id: tEmpty.id });
-    let injectedEmpty = false;
-    const emptyCreatedEvtId = randomUUID();
-    const emptyRebuilder = new ListViewsRebuilder(connection, {
-      usersCollection: 'users',
-      usersIdField: 'keycloakUserId',
-      approvalCollection: 'approval_requests',
-      beforeBatchUpsert: async () => {
-        if (injectedEmpty) return;
-        injectedEmpty = true;
-        await connection.db!.collection<any>('approval_requests').insertOne({
-          _id: 'req-r1-empty',
-          subject: { type: 'task', id: tEmpty.id, label: tEmpty.title },
-          approvers: [pmId],
-          status: 'pending',
-          createdAt: new Date(),
-          updatedAt: new Date(),
-        });
-        await publishEvent('approval_request.created', {
-          id: emptyCreatedEvtId,
-          type: 'approval_request',
-          action: 'created',
-          version: 1,
-          source: 'w-manage-approval',
-          occurredAt: new Date().toISOString(),
-          correlationId: randomUUID(),
-          actor: { type: 'user', id: pmId },
-          data: {
-            requestId: 'req-r1-empty',
-            subject: { type: 'task', id: tEmpty.id },
-          },
-        });
-        await until(() =>
-          inbox.findOne({
-            _id: `w-resource-management:${emptyCreatedEvtId}` as any,
-          }),
-        );
-      },
-    });
-    await emptyRebuilder.rebuildAll();
-    expect(await taskViews.findOne({ _id: tEmpty.id })).toMatchObject({
-      status: 'in_review',
-      sourceVersion: 3,
-      approval: {
-        pending: true,
-        requestId: 'req-r1-empty',
-        approverIds: [pmId],
-      },
-    });
   }, 30_000);
 
   it('R2: ApplyApprovalDecisionHandler ignores already-decided requestId after resubmit while view.approval is still null (real Mongo rs0 + RabbitMQ)', async () => {

@@ -1,12 +1,10 @@
 import type { Project } from '../../domain/project/project';
 import type { Actor } from '../../domain/project/project-access';
 import type { Task } from '../../domain/task/task';
-import type { TaskStatus } from '../../domain/task/task-status';
 import type {
   ProjectListItem,
   ProjectListViewRecord,
   ProjectTaskCounts,
-  RebuildApprovalSnapshot,
   TaskApprovalRecord,
   TaskListItem,
   TaskListViewRecord,
@@ -138,116 +136,6 @@ export function toTaskListItem(record: TaskListViewRecord): TaskListItem {
           approverIds: [...record.approval.approverIds],
         }
       : null,
-  };
-}
-
-export function computeTaskCounts(
-  tasks: readonly Pick<Task, 'status' | 'deletedAt'>[],
-): ProjectTaskCounts {
-  const counts = emptyTaskCounts();
-  for (const task of tasks) {
-    if (task.deletedAt) continue;
-    counts[task.status] += 1;
-  }
-  return counts;
-}
-
-function toTimestampMs(value: string | null | undefined): number {
-  if (!value) return Number.NaN;
-  return Date.parse(value);
-}
-
-export function computeProjectLastActivityAt(
-  projectUpdatedAt: string,
-  taskUpdatedAts: readonly string[],
-): string {
-  let maxIso = projectUpdatedAt;
-  let maxMs = toTimestampMs(projectUpdatedAt);
-  for (const candidate of taskUpdatedAts) {
-    const candidateMs = toTimestampMs(candidate);
-    if (Number.isNaN(candidateMs)) continue;
-    if (Number.isNaN(maxMs) || candidateMs > maxMs) {
-      maxMs = candidateMs;
-      maxIso = candidate;
-    }
-  }
-  return maxIso;
-}
-
-function compareTimestampValues(
-  aValue: string | null | undefined,
-  bValue: string | null | undefined,
-): number {
-  const aMs = toTimestampMs(aValue);
-  const bMs = toTimestampMs(bValue);
-  const aValid = !Number.isNaN(aMs);
-  const bValid = !Number.isNaN(bMs);
-  if (!aValid && !bValid) return 0;
-  if (!aValid) return -1;
-  if (!bValid) return 1;
-  return aMs - bMs;
-}
-
-function compareApprovalRecency(
-  a: RebuildApprovalSnapshot,
-  b: RebuildApprovalSnapshot,
-): number {
-  const updatedCmp = compareTimestampValues(a.updatedAt, b.updatedAt);
-  if (updatedCmp !== 0) return updatedCmp;
-  const createdCmp = compareTimestampValues(a.createdAt, b.createdAt);
-  if (createdCmp !== 0) return createdCmp;
-  return a.requestId.localeCompare(b.requestId);
-}
-
-export function resolveRebuildTaskApproval(
-  requests: readonly RebuildApprovalSnapshot[],
-  taskStatus: TaskStatus,
-  projectManagerId: string,
-): {
-  approval: TaskApprovalRecord | null;
-  decidedRequestIds: string[];
-} {
-  const decidedRequestIds = [
-    ...new Set(
-      requests
-        .filter((req) => req.status !== 'pending')
-        .map((req) => req.requestId),
-    ),
-  ].sort();
-
-  if (requests.length === 0) {
-    return { approval: null, decidedRequestIds: [] };
-  }
-
-  if (taskStatus === 'in_review') {
-    const pending = requests.filter((req) => req.status === 'pending');
-    if (pending.length > 0) {
-      const latestPending = [...pending].sort(compareApprovalRecency).at(-1)!;
-      return {
-        approval: {
-          pending: true,
-          requestId: latestPending.requestId,
-          approverIds: [projectManagerId],
-        },
-        decidedRequestIds,
-      };
-    }
-  }
-
-  const nonPending = requests.filter((req) => req.status !== 'pending');
-  if (nonPending.length === 0) {
-    return { approval: null, decidedRequestIds };
-  }
-  const latestNonPending = [...nonPending]
-    .sort(compareApprovalRecency)
-    .at(-1)!;
-  return {
-    approval: {
-      pending: false,
-      requestId: latestNonPending.requestId,
-      approverIds: [],
-    },
-    decidedRequestIds,
   };
 }
 

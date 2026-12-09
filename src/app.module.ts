@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, Injectable, Logger, Module, type DynamicModule, type OnModuleInit } from '@nestjs/common';
+import { Logger, Module, type DynamicModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { CqrsModule, EventBus } from '@nestjs/cqrs';
 import { HealthModule } from '@lib-infrastructure/core';
@@ -59,15 +59,9 @@ import {
   MongoProjectListViewRepository,
   MongoTaskListViewRepository,
 } from './infrastructure/persistence/mongoose/list-views/list-view.repositories';
-import { ListViewsRebuilder } from './infrastructure/persistence/mongoose/list-views/list-views.rebuilder';
 import { MongoListViewProjector } from './infrastructure/persistence/mongoose/list-views/mongo-list-view.projector';
-import { RebuildListViewsMigration } from './infrastructure/persistence/mongoose/migrations/rebuild-list-views.migration';
-import { ResetProjectTimesheetModelMigration } from './infrastructure/persistence/mongoose/migrations/reset-project-timesheet-model.migration';
-import { ResetLegacyPendingApprovalsMigration } from './infrastructure/persistence/mongoose/migrations/reset-legacy-pending-approvals.migration';
 import { MongoProjectRepository } from './infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from './infrastructure/persistence/mongoose/task.repository';
-import { MongooseBudgetRepository } from './infrastructure/persistence/mongoose/time-tracking/mongoose-budget.repository';
-import { MongooseTimeTrackingRepository } from './infrastructure/persistence/mongoose/time-tracking/mongoose-time-tracking.repository';
 import { ListProjectActivitiesHandler } from './presentation/cqrs/project-activities';
 import { ResourceCqrsHandlers } from './presentation/cqrs/resource.handlers';
 import { ApprovalEventsController } from './presentation/events/approval-events.controller';
@@ -97,44 +91,7 @@ const DEFAULT_ENV = {
   RABBITMQ_EXCHANGE: 'pm.events',
   USERS_COLLECTION: 'users',
   USERS_ID_FIELD: 'keycloakUserId',
-  APPROVAL_COLLECTION: 'approval_requests',
 } as const;
-
-@Injectable()
-export class ResourceStartupBootstrap implements OnModuleInit {
-  constructor(
-    private readonly resetProjectTimesheetModel: ResetProjectTimesheetModelMigration,
-    private readonly resetLegacyPendingApprovals: ResetLegacyPendingApprovalsMigration,
-    private readonly rebuildListViews: RebuildListViewsMigration,
-    @Inject(PROJECT_REPOSITORY)
-    private readonly projects: MongoProjectRepository,
-    @Inject(TASK_REPOSITORY)
-    private readonly tasks: MongoTaskRepository,
-    @Inject(PROJECT_LIST_VIEW_READER)
-    private readonly projectViews: MongoProjectListViewRepository,
-    @Inject(TASK_LIST_VIEW_READER)
-    private readonly taskViews: MongoTaskListViewRepository,
-    private readonly timeTracking: MongooseTimeTrackingRepository,
-    private readonly budget: MongooseBudgetRepository,
-  ) {}
-
-  async onModuleInit(): Promise<void> {
-    // 1. Wipe legacy model and drop obsolete legacy indexes BEFORE building new unique indexes.
-    await this.resetProjectTimesheetModel.run();
-    // 2. Build current schema indexes on all collections.
-    await Promise.all([
-      this.projects.ensureIndexes(),
-      this.tasks.ensureIndexes(),
-      this.projectViews.ensureIndexes(),
-      this.taskViews.ensureIndexes(),
-      this.timeTracking.ensureIndexes(),
-      this.budget.ensureIndexes(),
-    ]);
-    // 3. Reset any remaining pre-O3 submitted/in-review records & rebuild list views.
-    await this.resetLegacyPendingApprovals.run();
-    await this.rebuildListViews.run();
-  }
-}
 
 @Module({})
 export class AppModule {
@@ -227,34 +184,53 @@ export class AppModule {
         {
           provide: PROJECT_REPOSITORY,
           inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: (
+          useFactory: async (
             connection: DatabaseConnection,
             uow: UnitOfWork,
-          ) => new MongoProjectRepository(connection, uow),
+          ) => {
+            const repository = new MongoProjectRepository(connection, uow);
+            await repository.ensureIndexes();
+            return repository;
+          },
         },
         {
           provide: TASK_REPOSITORY,
           inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: (
+          useFactory: async (
             connection: DatabaseConnection,
             uow: UnitOfWork,
-          ) => new MongoTaskRepository(connection, uow),
+          ) => {
+            const repository = new MongoTaskRepository(connection, uow);
+            await repository.ensureIndexes();
+            return repository;
+          },
         },
         {
           provide: PROJECT_LIST_VIEW_READER,
           inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: (
+          useFactory: async (
             connection: DatabaseConnection,
             uow: UnitOfWork,
-          ) => new MongoProjectListViewRepository(connection, uow),
+          ) => {
+            const repository = new MongoProjectListViewRepository(
+              connection,
+              uow,
+            );
+            await repository.ensureIndexes();
+            return repository;
+          },
         },
         {
           provide: TASK_LIST_VIEW_READER,
           inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: (
+          useFactory: async (
             connection: DatabaseConnection,
             uow: UnitOfWork,
-          ) => new MongoTaskListViewRepository(connection, uow),
+          ) => {
+            const repository = new MongoTaskListViewRepository(connection, uow);
+            await repository.ensureIndexes();
+            return repository;
+          },
         },
         {
           provide: LIST_VIEW_PROJECTOR,
@@ -312,65 +288,6 @@ export class AppModule {
             );
           },
         },
-        {
-          provide: ResetProjectTimesheetModelMigration,
-          inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: (connection: DatabaseConnection, uow: UnitOfWork) =>
-            new ResetProjectTimesheetModelMigration(connection, uow),
-        },
-        {
-          provide: ResetLegacyPendingApprovalsMigration,
-          inject: [getDatabaseConnectionToken(), UnitOfWork],
-          useFactory: (connection: DatabaseConnection, uow: UnitOfWork) =>
-            new ResetLegacyPendingApprovalsMigration(connection, uow),
-        },
-        {
-          provide: ListViewsRebuilder,
-          inject: [getDatabaseConnectionToken(), ConfigService],
-          useFactory: (
-            connection: DatabaseConnection,
-            config: ConfigService,
-          ) =>
-            new ListViewsRebuilder(connection, {
-              usersCollection:
-                config.get<string>('USERS_COLLECTION')?.trim() ||
-                DEFAULT_ENV.USERS_COLLECTION,
-              usersIdField:
-                config.get<string>('USERS_ID_FIELD')?.trim() ||
-                DEFAULT_ENV.USERS_ID_FIELD,
-              approvalCollection:
-                config.get<string>('APPROVAL_COLLECTION')?.trim() ||
-                DEFAULT_ENV.APPROVAL_COLLECTION,
-            }),
-        },
-        {
-          provide: RebuildListViewsMigration,
-          inject: [
-            getDatabaseConnectionToken(),
-            ListViewsRebuilder,
-            ResetLegacyPendingApprovalsMigration,
-            ResetProjectTimesheetModelMigration,
-          ],
-          useFactory: (
-            connection: DatabaseConnection,
-            rebuilder: ListViewsRebuilder,
-            legacyMigration: ResetLegacyPendingApprovalsMigration,
-            wipeMigration: ResetProjectTimesheetModelMigration,
-          ) =>
-            new RebuildListViewsMigration(
-              connection,
-              rebuilder,
-              undefined,
-              {
-                // The wipe goes first so the rebuild never sees old-model rows.
-                run: async () => {
-                  await wipeMigration.run();
-                  return legacyMigration.run();
-                },
-              },
-            ),
-        },
-        ResourceStartupBootstrap,
         ...ResourceCqrsHandlers,
       ],
     };

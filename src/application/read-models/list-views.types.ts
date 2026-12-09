@@ -92,11 +92,3 @@ export interface TaskListItem {
   updatedAt: string;
   createdAt: string;
 }
-
-export interface RebuildApprovalSnapshot {
-  requestId: string;
-  status: 'pending' | 'approved' | 'rejected';
-  approvers?: readonly string[];
-  createdAt: string;
-  updatedAt: string;
-}

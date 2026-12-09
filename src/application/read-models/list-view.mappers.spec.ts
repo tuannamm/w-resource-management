@@ -1,11 +1,8 @@
 import {
   buildProjectListViewRecord,
   buildTaskListViewRecord,
-  computeProjectLastActivityAt,
-  computeTaskCounts,
   emptyTaskCounts,
   projectParticipantIds,
-  resolveRebuildTaskApproval,
   resolveUserLabel,
   shouldApplyProfileVersion,
   shouldApplySourceVersion,
@@ -155,138 +152,16 @@ describe('list-view mappers', () => {
     expect(unassigned.approval).toBeNull();
   });
 
-  it('computes taskCounts skipping deleted tasks and computes max lastActivityAt', () => {
+  it('builds empty taskCounts with all zero statuses', () => {
     expect(emptyTaskCounts()).toEqual({
       todo: 0,
       in_progress: 0,
       in_review: 0,
       done: 0,
     });
-    expect(
-      computeTaskCounts([
-        { status: 'todo', deletedAt: null },
-        { status: 'in_progress', deletedAt: null },
-        { status: 'in_review', deletedAt: null },
-        { status: 'done', deletedAt: null },
-        { status: 'done', deletedAt: null },
-        { status: 'todo', deletedAt: '2026-12-05T00:00:00.000Z' },
-      ]),
-    ).toEqual({
-      todo: 1,
-      in_progress: 1,
-      in_review: 1,
-      done: 2,
-    });
-
-    expect(
-      computeProjectLastActivityAt('2026-12-05T10:00:00.000Z', [
-        '2026-12-04T00:00:00.000Z',
-        '2026-12-07T08:00:00.000Z',
-        'invalid-date',
-      ]),
-    ).toBe('2026-12-07T08:00:00.000Z');
   });
 
-  it('resolves rebuild approval state based on task status, current managerId, and latest request', () => {
-    expect(resolveRebuildTaskApproval([], 'todo', 'pm-current')).toEqual({
-      approval: null,
-      decidedRequestIds: [],
-    });
-
-    expect(
-      resolveRebuildTaskApproval(
-        [
-          {
-            requestId: 'r1',
-            status: 'rejected',
-            createdAt: '2026-12-01T00:00:00.000Z',
-            updatedAt: '2026-12-02T00:00:00.000Z',
-          },
-          {
-            requestId: 'r2',
-            status: 'pending',
-            approvers: ['pm-stale'],
-            createdAt: '2026-12-03T00:00:00.000Z',
-            updatedAt: '2026-12-04T00:00:00.000Z',
-          },
-        ],
-        'in_review',
-        'pm-current',
-      ),
-    ).toEqual({
-      approval: {
-        pending: true,
-        requestId: 'r2',
-        approverIds: ['pm-current'],
-      },
-      decidedRequestIds: ['r1'],
-    });
-
-    expect(
-      resolveRebuildTaskApproval(
-        [
-          {
-            requestId: 'r1',
-            status: 'rejected',
-            createdAt: '2026-12-01T00:00:00.000Z',
-            updatedAt: '2026-12-02T00:00:00.000Z',
-          },
-          {
-            requestId: 'r2',
-            status: 'approved',
-            approvers: ['pm-2'],
-            createdAt: '2026-12-03T00:00:00.000Z',
-            updatedAt: '2026-12-05T00:00:00.000Z',
-          },
-        ],
-        'done',
-        'pm-current',
-      ),
-    ).toEqual({
-      approval: { pending: false, requestId: 'r2', approverIds: [] },
-      decidedRequestIds: ['r1', 'r2'],
-    });
-
-    expect(
-      resolveRebuildTaskApproval(
-        [
-          {
-            requestId: 'r1',
-            status: 'pending',
-            createdAt: '2026-12-01T00:00:00.000Z',
-            updatedAt: '2026-12-01T00:00:00.000Z',
-          },
-        ],
-        'in_progress',
-        'pm-current',
-      ),
-    ).toEqual({ approval: null, decidedRequestIds: [] });
-  });
-
-  it('treats two invalid approval timestamps symmetrically and guards sourceVersion and profileVersion', () => {
-    const a = {
-      requestId: 'r-a',
-      status: 'pending' as const,
-      createdAt: '2026-12-01T00:00:00.000Z',
-      updatedAt: 'not-a-date',
-    };
-    const b = {
-      requestId: 'r-b',
-      status: 'pending' as const,
-      createdAt: '2026-12-03T00:00:00.000Z',
-      updatedAt: 'also-invalid',
-    };
-    expect(resolveRebuildTaskApproval([a, b], 'in_review', 'pm-1').approval).toEqual({
-      pending: true,
-      requestId: 'r-b',
-      approverIds: ['pm-1'],
-    });
-    expect(resolveRebuildTaskApproval([b, a], 'in_review', 'pm-1').approval).toEqual({
-      pending: true,
-      requestId: 'r-b',
-      approverIds: ['pm-1'],
-    });
-
+  it('guards sourceVersion and profileVersion', () => {
     expect(shouldApplySourceVersion(undefined, 1)).toBe(true);
     expect(shouldApplySourceVersion(2, 3)).toBe(true);
     expect(shouldApplySourceVersion(2, 2)).toBe(false);
