@@ -74,6 +74,7 @@ function setup() {
     list: jest.fn(),
     create: jest.fn(),
     save: jest.fn(async () => true),
+    nextApprovalRevision: async () => 1,
     lockManager: jest.fn(async () => true),
   };
   const tasks: TaskRepository = {

@@ -1,3 +1,5 @@
+import { CommandBus as OutgoingCommandBus } from '@lib-infrastructure/events';
+import { CreateApprovalRequestCommand } from '../../../infrastructure/commands';
 import {
   FakeClock,
   FakeFacts,
@@ -42,7 +44,20 @@ it('Nest adapters inherit application behavior and receive ports directly', asyn
     const userLabels = new FakeUserLabels();
     userLabels.labels.set('owner', 'Owner Name');
     const published: unknown[] = [];
-    const uow = { run: <T>(fn: () => Promise<T>) => fn() } as UnitOfWork;
+    let active = false;
+    const uow = {
+      run: async <T>(fn: () => Promise<T>) => {
+        active = true;
+        try {
+          return await fn();
+        } finally {
+          active = false;
+        }
+      },
+    } as UnitOfWork;
+    const send = jest.fn((_command: unknown) => {
+      expect(active).toBe(true);
+    });
     const eventBus = {
       publish: (event: unknown) => {
         published.push(event);
@@ -78,9 +93,22 @@ it('Nest adapters inherit application behavior and receive ports directly', asyn
       uow,
       userLabels,
       eventBus,
+      { send } as unknown as OutgoingCommandBus,
     ).execute(new SubmitTimesheetCommand(actor, '2026-11-30'));
     expect(sheet).toMatchObject({ status: 'submitted', version: 1 });
     expect(published).toHaveLength(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toBeInstanceOf(CreateApprovalRequestCommand);
+    expect(
+      (send.mock.calls[0][0] as CreateApprovalRequestCommand).data,
+    ).toEqual({
+      subject: {
+        type: 'timesheet',
+        id: sheet.id,
+        label: 'Timesheet Owner Name tuần 2026-11-30',
+      },
+      approvers: [],
+    });
     expect(published[0]).toBeInstanceOf(TimesheetSubmittedEvent);
     expect((published[0] as TimesheetSubmittedEvent).data).toEqual({
       timesheetId: sheet.id,
@@ -115,6 +143,7 @@ it('registers inherited execute methods on the Nest command bus with port tokens
     imports: [CqrsModule.forRoot()],
     providers: [
       ...TIME_TRACKING_HANDLERS,
+      { provide: OutgoingCommandBus, useValue: { send: jest.fn() } },
       { provide: TimeTrackingRepository, useValue: new FakeRepository() },
       { provide: ProjectFactsPort, useValue: new FakeFacts() },
       { provide: Clock, useValue: new FakeClock() },

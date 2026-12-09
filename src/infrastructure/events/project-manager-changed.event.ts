@@ -14,11 +14,6 @@ export class ProjectManagerChangedData implements ProjectManagerChangedPayload {
   action: 'manager_changed',
   version: 1,
   data: ProjectManagerChangedData,
-  approval: (d: ProjectManagerChangedData) => ({
-    intent: 'reassign',
-    scope: { projectId: d.projectId, label: d.projectName },
-    approvers: [d.managerId],
-  }),
   activity: (d: ProjectManagerChangedData) => ({
     target: { type: 'project', id: d.projectId, label: d.projectName },
     scope: { projectId: d.projectId, label: d.projectName },

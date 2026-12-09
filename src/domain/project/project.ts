@@ -14,6 +14,7 @@ export interface Project {
   description?: string;
   status: 'active' | 'archived';
   managerId: string;
+  approvalRevision?: number;
   managerAssignedBy: string;
   managerAssignedAt: string;
   members: ProjectMember[];

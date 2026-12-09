@@ -1,5 +1,8 @@
 import { Inject } from '@nestjs/common';
 import { CommandHandler, EventBus, QueryHandler } from '@nestjs/cqrs';
+import { CommandBus } from '@lib-infrastructure/events';
+import { CreateApprovalRequestCommand } from '../../../infrastructure/commands';
+import { timesheetSubjectLabel } from '../../../infrastructure/events/timesheet-submitted.event';
 import { UnitOfWork } from '@lib-infrastructure/database';
 import { TimesheetSubmittedEvent } from '../../../infrastructure/events/timesheet-submitted.event';
 import {
@@ -60,9 +63,22 @@ export class NestSubmitTimesheetHandler
     uow: UnitOfWork,
     @Inject(UserLabelReaderPort) userLabels: UserLabelReaderPort,
     eventBus: EventBus,
+    commandBus: CommandBus,
   ) {
     super(repository, clock, ids, uow, userLabels, {
-      publish: (data) => eventBus.publish(new TimesheetSubmittedEvent(data)),
+      publish: async (data) => {
+        await eventBus.publish(new TimesheetSubmittedEvent(data));
+        commandBus.send(
+          new CreateApprovalRequestCommand({
+            subject: {
+              type: 'timesheet',
+              id: data.timesheetId,
+              label: timesheetSubjectLabel(data.userLabel, data.weekStart),
+            },
+            approvers: [],
+          }),
+        );
+      },
     });
   }
 }

@@ -11,6 +11,7 @@ import {
   type DatabaseConnection,
 } from '@lib-infrastructure/database';
 import {
+  CommandPublishModule,
   EventConsumeModule,
   EventPublishModule,
   type EventRelayOptions,
@@ -33,6 +34,10 @@ import {
   RESOURCE_IDS,
   TASK_REPOSITORY,
 } from './bootstrap/tokens';
+import {
+  CreateApprovalRequestCommand,
+  ReassignApproversCommand,
+} from './infrastructure/commands';
 import { DiscoveredActivityLogClient } from './infrastructure/activity-log.client';
 import {
   RESOURCE_INTEGRATION_EVENTS,
@@ -110,6 +115,10 @@ export class AppModule {
           ...(options.relay !== undefined ? { relay: options.relay } : {}),
         }),
         EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
+        CommandPublishModule.forFeature([
+          CreateApprovalRequestCommand,
+          ReassignApproversCommand,
+        ]),
         EventConsumeModule.forRoot(),
         TimeTrackingModule,
         ServiceDiscoveryModule.forRoot(),

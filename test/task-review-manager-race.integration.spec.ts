@@ -1,4 +1,12 @@
 import 'reflect-metadata';
+import {
+  CreateApprovalRequestCommand,
+  ReassignApproversCommand,
+} from '../src/infrastructure/commands';
+import {
+  NestChangeTaskStatusHandler,
+  NestSetProjectManagerHandler,
+} from '../src/presentation/cqrs/resource.handlers';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { CqrsModule, EventBus } from '@nestjs/cqrs';
@@ -7,43 +15,21 @@ import {
   UnitOfWork,
   getDatabaseConnectionToken,
 } from '@lib-infrastructure/database';
-import { EventPublishModule, OUTBOX_COLLECTION } from '@lib-infrastructure/events';
+import {
+  CommandBus,
+  CommandPublishModule,
+  EventPublishModule,
+  OUTBOX_COLLECTION,
+} from '@lib-infrastructure/events';
 import type { Connection } from 'mongoose';
 import { SetProjectManagerCommand } from '../src/application/commands/project.commands';
 import { ChangeTaskStatusCommand } from '../src/application/commands/task.commands';
-import { SetProjectManagerHandler } from '../src/application/commands/project-command.handlers';
-import { ChangeTaskStatusHandler } from '../src/application/commands/task-command.handlers';
 import type { ProjectRepository } from '../src/application/ports/resource.ports';
 import type { Project } from '../src/domain/project/project';
 import type { Task } from '../src/domain/task/task';
-import {
-  ProjectManagerChangedEvent,
-  RESOURCE_INTEGRATION_EVENTS,
-  TaskReviewRequestedEvent,
-} from '../src/infrastructure/events';
+import { RESOURCE_INTEGRATION_EVENTS } from '../src/infrastructure/events';
 import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
-
-/**
- * Mirrors w-manage-approval's effective-approver precedence (AP-D9 / resolveEffectiveApprovers):
- * a scope reassign wins over a request's approvers only if reassign occurredAt > request occurredAt.
- */
-function effectiveApprovers(
-  request: { approvers: string[]; occurredAt: string },
-  reassign: { approvers: string[]; occurredAt: string },
-  deliveryOrder: 'reassign-first' | 'request-first',
-): string[] {
-  const reqTime = new Date(request.occurredAt).getTime();
-  const reassignTime = new Date(reassign.occurredAt).getTime();
-  if (deliveryOrder === 'reassign-first') {
-    return reassignTime > reqTime
-      ? [...reassign.approvers]
-      : [...request.approvers];
-  }
-  return reassignTime > reqTime
-    ? [...reassign.approvers]
-    : [...request.approvers];
-}
 
 describe('F1 regression: concurrent task review request vs setManager race (real Mongo rs)', () => {
   let testingModule: TestingModule;
@@ -52,6 +38,7 @@ describe('F1 regression: concurrent task review request vs setManager race (real
   let projects: MongoProjectRepository;
   let tasks: MongoTaskRepository;
   let eventBus: EventBus;
+  let commandBus: CommandBus;
 
   const originalEnv = {
     MONGODB_URI: process.env.MONGODB_URI,
@@ -78,6 +65,10 @@ describe('F1 regression: concurrent task review request vs setManager race (real
         DatabaseModule,
         EventPublishModule.forRoot({ relay: { intervalMs: 60_000 } }),
         EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
+        CommandPublishModule.forFeature([
+          CreateApprovalRequestCommand,
+          ReassignApproversCommand,
+        ]),
       ],
     }).compile();
     await testingModule.init();
@@ -85,11 +76,14 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     connection = testingModule.get(getDatabaseConnectionToken());
     uow = testingModule.get(UnitOfWork);
     eventBus = testingModule.get(EventBus);
+    commandBus = testingModule.get(CommandBus);
     projects = new MongoProjectRepository(connection, uow);
     tasks = new MongoTaskRepository(connection, uow);
     await projects.ensureIndexes();
     await tasks.ensureIndexes();
-    await connection.db!.createCollection(OUTBOX_COLLECTION).catch(() => undefined);
+    await connection
+      .db!.createCollection(OUTBOX_COLLECTION)
+      .catch(() => undefined);
   }, 30_000);
 
   afterAll(async () => {
@@ -103,6 +97,21 @@ describe('F1 regression: concurrent task review request vs setManager race (real
       }
     }
   });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  function setCommandTimestamps(mode: 'equal' | 'skewed') {
+    let sent = 0;
+    const send = commandBus.send.bind(commandBus);
+    jest.spyOn(commandBus, 'send').mockImplementation((command) => {
+      const occurredAt =
+        sent++ === 0 || mode === 'equal'
+          ? '2026-12-09T00:00:00.123Z'
+          : '2026-12-08T00:00:00.123Z';
+      Object.defineProperty(command, 'occurredAt', { value: occurredAt });
+      send(command);
+    });
+  }
 
   async function seed() {
     await connection.collection(OUTBOX_COLLECTION).deleteMany({});
@@ -177,6 +186,7 @@ describe('F1 regression: concurrent task review request vs setManager race (real
       list: (filter) => repo.list(filter),
       create: (project) => repo.create(project),
       save: (project, expectedVersion) => repo.save(project, expectedVersion),
+      nextApprovalRevision: (id) => repo.nextApprovalRevision(id),
       lockManager: (projectId, expectedManagerId) =>
         repo.lockManager(projectId, expectedManagerId),
     };
@@ -188,168 +198,254 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     };
   }
 
-  it('Order 1 (review reads old PM first, setManager commits, review resumes): retries review tx and emits task.review_requested with new PM', async () => {
+  it('allocates unique revisions for concurrent reviews and prevents a stale project save from resetting the counter', async () => {
     const { projectId, taskId, oldPm, newPm, member } = await seed();
-    const barrier = wrapFirstFindBarrier(projects);
-    const clock = { now: () => new Date().toISOString() };
-
-    const reviewHandler = new ChangeTaskStatusHandler(
-      barrier.repo,
-      tasks,
-      clock,
-      uow,
-      {
-        publish: (data) => eventBus.publish(new TaskReviewRequestedEvent(data)),
-      },
-    );
-    const setManagerHandler = new SetProjectManagerHandler(
+    const staleProject = (await projects.find(projectId))!;
+    const otherTaskId = randomUUID();
+    await tasks.create({
+      ...(await tasks.find(taskId))!,
+      id: otherTaskId,
+      number: 2,
+    });
+    const review = new NestChangeTaskStatusHandler(
       projects,
-      clock,
+      tasks,
+      { now: () => new Date().toISOString() },
       uow,
-      {
-        publish: (data) =>
-          eventBus.publish(new ProjectManagerChangedEvent(data)),
-      },
+      eventBus,
+      commandBus,
     );
-
-    const pendingReview = reviewHandler.execute(
-      new ChangeTaskStatusCommand(
-        { userId: member, permissions: new Set() },
-        taskId,
-        'in_review',
+    const actor = { userId: member, permissions: new Set<string>() };
+    await Promise.all(
+      [taskId, otherTaskId].map((id) =>
+        review.execute(new ChangeTaskStatusCommand(actor, id, 'in_review')),
       ),
     );
-    await barrier.reached;
-
-    await setManagerHandler.execute(
+    const rows = await connection
+      .collection(OUTBOX_COLLECTION)
+      .find({
+        'envelope.pattern': 'approval.create_request',
+      })
+      .toArray();
+    expect(rows.map((row) => row.envelope.data.scopeRevision).sort()).toEqual([
+      1, 2,
+    ]);
+    expect(
+      await projects.save(
+        { ...staleProject, name: 'Stale edit', version: 2 },
+        1,
+      ),
+    ).toBe(false);
+    const freshProject = (await projects.find(projectId))!;
+    expect(freshProject.approvalRevision).toBe(2);
+    expect(
+      await projects.save(
+        { ...freshProject, name: 'Fresh edit', version: 2 },
+        1,
+      ),
+    ).toBe(true);
+    await new NestSetProjectManagerHandler(
+      projects,
+      { now: () => new Date().toISOString() },
+      uow,
+      eventBus,
+      commandBus,
+    ).execute(
       new SetProjectManagerCommand(
         { userId: oldPm, permissions: new Set(['projects:manage-all']) },
         projectId,
         newPm,
       ),
     );
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    barrier.release();
-    await pendingReview;
-
-    expect(barrier.findCount()).toBeGreaterThanOrEqual(2);
-
-    const rows = await connection
-      .collection(OUTBOX_COLLECTION)
-      .find({ source: 'w-resource-management' })
-      .toArray();
-    const requestRow = rows.find((r) => r.routingKey === 'task.review_requested');
-    const reassignRow = rows.find(
-      (r) => r.routingKey === 'project.manager_changed',
-    );
-    expect(requestRow).toBeTruthy();
-    expect(reassignRow).toBeTruthy();
-
-    expect(requestRow!.envelope.data.managerId).toBe(newPm);
-    expect(requestRow!.envelope.approval.approvers).toEqual([newPm]);
-
-    for (const order of ['reassign-first', 'request-first'] as const) {
-      const approvers = effectiveApprovers(
-        {
-          approvers: requestRow!.envelope.approval.approvers,
-          occurredAt: requestRow!.envelope.occurredAt,
-        },
-        {
-          approvers: reassignRow!.envelope.approval.approvers,
-          occurredAt: reassignRow!.envelope.occurredAt,
-        },
-        order,
-      );
-      expect(approvers).toEqual([newPm]);
-      expect(approvers.includes(oldPm)).toBe(false);
-      expect(approvers.includes(newPm)).toBe(true);
-    }
-
-    const currentProject = await projects.find(projectId);
-    expect(currentProject?.managerId).toBe(newPm);
-    expect(currentProject).not.toHaveProperty('managerLockSeq');
-  }, 30_000);
-
-  it('Order 2 (setManager reads old PM first, review commits first, setManager resumes): retries setManager with occurredAt strictly after review request', async () => {
-    const { projectId, taskId, oldPm, newPm, member } = await seed();
-    const barrier = wrapFirstFindBarrier(projects);
-    const clock = { now: () => new Date().toISOString() };
-
-    const reviewHandler = new ChangeTaskStatusHandler(
+    const reassign = await connection.collection(OUTBOX_COLLECTION).findOne({
+      'envelope.pattern': 'approval.reassign_approvers',
+    });
+    expect(reassign!.envelope.data.scopeRevision).toBe(3);
+    expect((await projects.find(projectId))!.approvalRevision).toBe(3);
+    const manager = new NestSetProjectManagerHandler(
       projects,
-      tasks,
-      clock,
+      { now: () => new Date().toISOString() },
       uow,
-      {
-        publish: (data) => eventBus.publish(new TaskReviewRequestedEvent(data)),
-      },
+      eventBus,
+      commandBus,
     );
-    const setManagerHandler = new SetProjectManagerHandler(
-      barrier.repo,
-      clock,
-      uow,
-      {
-        publish: (data) =>
-          eventBus.publish(new ProjectManagerChangedEvent(data)),
-      },
+    const admin = {
+      userId: oldPm,
+      permissions: new Set(['projects:manage-all']),
+    };
+    await manager.execute(
+      new SetProjectManagerCommand(admin, projectId, oldPm),
     );
-
-    const pendingSetManager = setManagerHandler.execute(
-      new SetProjectManagerCommand(
-        { userId: oldPm, permissions: new Set(['projects:manage-all']) },
-        projectId,
-        newPm,
-      ),
+    await manager.execute(
+      new SetProjectManagerCommand(admin, projectId, oldPm),
     );
-    await barrier.reached;
-
-    await reviewHandler.execute(
-      new ChangeTaskStatusCommand(
-        { userId: member, permissions: new Set() },
-        taskId,
-        'in_review',
-      ),
-    );
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    barrier.release();
-    await pendingSetManager;
-
-    expect(barrier.findCount()).toBeGreaterThanOrEqual(2);
-
-    const rows = await connection
+    expect((await projects.find(projectId))!.approvalRevision).toBe(4);
+    const reassignments = await connection
       .collection(OUTBOX_COLLECTION)
-      .find({ source: 'w-resource-management' })
+      .find({
+        'envelope.pattern': 'approval.reassign_approvers',
+      })
       .toArray();
-    const requestRow = rows.find((r) => r.routingKey === 'task.review_requested');
-    const reassignRow = rows.find(
-      (r) => r.routingKey === 'project.manager_changed',
-    );
-    expect(requestRow).toBeTruthy();
-    expect(reassignRow).toBeTruthy();
+    expect(
+      reassignments.map((row) => row.envelope.data.scopeRevision).sort(),
+    ).toEqual([3, 4]);
+  });
 
-    const reqTime = new Date(requestRow!.envelope.occurredAt).getTime();
-    const reassignTime = new Date(reassignRow!.envelope.occurredAt).getTime();
-    expect(reassignTime).toBeGreaterThan(reqTime);
+  it.each(['equal', 'skewed'] as const)(
+    'Order 1: review retries after reassignment with %s timestamps and a newer revision',
+    async (timestamps) => {
+      setCommandTimestamps(timestamps);
+      const { projectId, taskId, oldPm, newPm, member } = await seed();
+      const barrier = wrapFirstFindBarrier(projects);
+      const clock = { now: () => new Date().toISOString() };
 
-    for (const order of ['reassign-first', 'request-first'] as const) {
-      const approvers = effectiveApprovers(
-        {
-          approvers: requestRow!.envelope.approval.approvers,
-          occurredAt: requestRow!.envelope.occurredAt,
-        },
-        {
-          approvers: reassignRow!.envelope.approval.approvers,
-          occurredAt: reassignRow!.envelope.occurredAt,
-        },
-        order,
+      const reviewHandler = new NestChangeTaskStatusHandler(
+        barrier.repo,
+        tasks,
+        clock,
+        uow,
+        eventBus,
+        commandBus,
       );
-      expect(approvers).toEqual([newPm]);
-      expect(approvers.includes(oldPm)).toBe(false);
-      expect(approvers.includes(newPm)).toBe(true);
-    }
+      const setManagerHandler = new NestSetProjectManagerHandler(
+        projects,
+        clock,
+        uow,
+        eventBus,
+        commandBus,
+      );
 
-    const currentProject = await projects.find(projectId);
-    expect(currentProject?.managerId).toBe(newPm);
-    expect(currentProject).not.toHaveProperty('managerLockSeq');
-  }, 30_000);
+      const pendingReview = reviewHandler.execute(
+        new ChangeTaskStatusCommand(
+          { userId: member, permissions: new Set() },
+          taskId,
+          'in_review',
+        ),
+      );
+      await barrier.reached;
+
+      await setManagerHandler.execute(
+        new SetProjectManagerCommand(
+          { userId: oldPm, permissions: new Set(['projects:manage-all']) },
+          projectId,
+          newPm,
+        ),
+      );
+      barrier.release();
+      await pendingReview;
+
+      expect(barrier.findCount()).toBeGreaterThanOrEqual(2);
+
+      const rows = await connection
+        .collection(OUTBOX_COLLECTION)
+        .find({ source: 'w-resource-management' })
+        .toArray();
+      const requestRow = rows.find(
+        (r) => r.envelope.pattern === 'approval.create_request',
+      );
+      const reassignRow = rows.find(
+        (r) => r.envelope.pattern === 'approval.reassign_approvers',
+      );
+      expect(rows).toHaveLength(4);
+      expect(rows.filter((row) => row.kind === 'event')).toHaveLength(2);
+      expect(requestRow).toBeTruthy();
+      expect(reassignRow).toBeTruthy();
+
+      expect(requestRow!.envelope.data.approvers).toEqual([newPm]);
+
+      expect(requestRow!.envelope.data.scopeRevision).toBe(2);
+      expect(reassignRow!.envelope.data.scopeRevision).toBe(1);
+      expect(requestRow!.envelope.data.approvers).toEqual([newPm]);
+      expect(reassignRow!.envelope.data.approvers).toEqual([newPm]);
+      const first = reassignRow!.envelope;
+      const second = requestRow!.envelope;
+      if (timestamps === 'equal')
+        expect(second.occurredAt).toBe(first.occurredAt);
+      else expect(second.occurredAt < first.occurredAt).toBe(true);
+
+      const currentProject = await projects.find(projectId);
+      expect(currentProject?.managerId).toBe(newPm);
+      expect(currentProject?.approvalRevision).toBe(2);
+      expect(currentProject).not.toHaveProperty('managerLockSeq');
+    },
+    30_000,
+  );
+
+  it.each(['equal', 'skewed'] as const)(
+    'Order 2: manager change retries after review with %s timestamps and a newer revision',
+    async (timestamps) => {
+      setCommandTimestamps(timestamps);
+      const { projectId, taskId, oldPm, newPm, member } = await seed();
+      const barrier = wrapFirstFindBarrier(projects);
+      const clock = { now: () => new Date().toISOString() };
+
+      const reviewHandler = new NestChangeTaskStatusHandler(
+        projects,
+        tasks,
+        clock,
+        uow,
+        eventBus,
+        commandBus,
+      );
+      const setManagerHandler = new NestSetProjectManagerHandler(
+        barrier.repo,
+        clock,
+        uow,
+        eventBus,
+        commandBus,
+      );
+
+      const pendingSetManager = setManagerHandler.execute(
+        new SetProjectManagerCommand(
+          { userId: oldPm, permissions: new Set(['projects:manage-all']) },
+          projectId,
+          newPm,
+        ),
+      );
+      await barrier.reached;
+
+      await reviewHandler.execute(
+        new ChangeTaskStatusCommand(
+          { userId: member, permissions: new Set() },
+          taskId,
+          'in_review',
+        ),
+      );
+      barrier.release();
+      await pendingSetManager;
+
+      expect(barrier.findCount()).toBeGreaterThanOrEqual(2);
+
+      const rows = await connection
+        .collection(OUTBOX_COLLECTION)
+        .find({ source: 'w-resource-management' })
+        .toArray();
+      const requestRow = rows.find(
+        (r) => r.envelope.pattern === 'approval.create_request',
+      );
+      const reassignRow = rows.find(
+        (r) => r.envelope.pattern === 'approval.reassign_approvers',
+      );
+      expect(rows).toHaveLength(4);
+      expect(rows.filter((row) => row.kind === 'event')).toHaveLength(2);
+      expect(requestRow).toBeTruthy();
+      expect(reassignRow).toBeTruthy();
+
+      expect(requestRow!.envelope.data.scopeRevision).toBe(1);
+      expect(reassignRow!.envelope.data.scopeRevision).toBe(2);
+      expect(requestRow!.envelope.data.approvers).toEqual([oldPm]);
+      expect(reassignRow!.envelope.data.approvers).toEqual([newPm]);
+      const first = requestRow!.envelope;
+      const second = reassignRow!.envelope;
+      if (timestamps === 'equal')
+        expect(second.occurredAt).toBe(first.occurredAt);
+      else expect(second.occurredAt < first.occurredAt).toBe(true);
+
+      const currentProject = await projects.find(projectId);
+      expect(currentProject?.managerId).toBe(newPm);
+      expect(currentProject?.approvalRevision).toBe(2);
+      expect(currentProject).not.toHaveProperty('managerLockSeq');
+    },
+    30_000,
+  );
 });

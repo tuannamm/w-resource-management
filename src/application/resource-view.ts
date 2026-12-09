@@ -3,6 +3,7 @@ import type { Actor } from '../domain/project/project-access';
 import type { Task } from '../domain/task/task';
 export function projectView(project: Project, actor: Actor) {
   const {
+    approvalRevision: _approvalRevision,
     idempotencyKey: _key,
     members,
     deletedAt: _deleted,

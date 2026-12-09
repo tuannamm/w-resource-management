@@ -49,6 +49,7 @@ export class CreateProjectHandler {
       ...input,
       id: this.ids.next(),
       status: 'active',
+      approvalRevision: 0,
       managerAssignedBy: actor.userId,
       managerAssignedAt: now,
       members: [],
@@ -158,12 +159,18 @@ export class SetProjectManagerHandler {
       if (!setManager(project, userId, actor.userId, this.clock.now()))
         return projectView(project, actor);
       await saveProject(this.projects, this.clock, project);
-      await this.events.publish({
-        projectId: project.id,
-        projectName: project.name,
-        previousManagerId,
-        managerId: project.managerId,
-      });
+      const scopeRevision = await this.projects.nextApprovalRevision(
+        project.id,
+      );
+      await this.events.publish(
+        {
+          projectId: project.id,
+          projectName: project.name,
+          previousManagerId,
+          managerId: project.managerId,
+        },
+        scopeRevision,
+      );
       return projectView(project, actor);
     });
   }

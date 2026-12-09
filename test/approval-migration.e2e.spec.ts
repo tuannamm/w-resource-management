@@ -355,8 +355,9 @@ describe('RM3 full-stack E2E: resource approval migration (gateway + resource + 
 
       // =====================================================================
       // Scenario 5: Change PM while task4 is in_review -> project.manager_changed
-      // reassigns pending approval; old PM (memberB) loses inbox visibility &
-      // gets 403 on approve; new PM (memberC) sees it and approves -> done.
+      // event + approval.reassign_approvers command reassigns pending approval;
+      // old PM (memberB) loses inbox visibility & gets 404 on approve; new PM
+      // (memberC) sees it and approves -> done.
       // =====================================================================
       const task4Req = await eventually(
         async () =>
@@ -565,11 +566,363 @@ describe('RM3 full-stack E2E: resource approval migration (gateway + resource + 
         version: approvedTs.version,
         reviewNote: 'All good',
       });
+
+      // Verify event + command separation in outbox and activity-log ingestion.
+      const createCmdCount = await outboxCol.countDocuments({
+        source: 'w-resource-management',
+        kind: 'command',
+        destination: stack.approvalQueue,
+        'envelope.pattern': 'approval.create_request',
+        status: 'published',
+      });
+      expect(createCmdCount).toBeGreaterThanOrEqual(5);
+      expect(
+        await outboxCol.countDocuments({
+          source: 'w-resource-management',
+          kind: 'command',
+          destination: stack.approvalQueue,
+          'envelope.pattern': 'approval.reassign_approvers',
+          status: 'published',
+        }),
+      ).toBe(1);
+
+      const flowEvents = await outboxCol
+        .find({
+          source: 'w-resource-management',
+          routingKey: {
+            $in: [
+              'timesheet.submitted',
+              'task.review_requested',
+              'project.manager_changed',
+            ],
+          },
+        })
+        .toArray();
+      expect(flowEvents.length).toBeGreaterThanOrEqual(6);
+      for (const evtRow of flowEvents) {
+        expect(evtRow.status).toBe('published');
+        expect(evtRow.envelope).not.toHaveProperty('approval');
+      }
+
+      await eventually(
+        async () =>
+          (
+            await request(
+              'GET',
+              '/activities?type=timesheet&action=submitted',
+              'admin',
+            )
+          ).items.some((entry: any) => entry.target?.id === submittedTs.id),
+        Boolean,
+        'timesheet.submitted recorded in w-activity-log',
+      );
+      await eventually(
+        async () => {
+          const items = (
+            await request('GET', `/projects/${project.id}/activities`, 'memberA')
+          ).items;
+          return (
+            items.some(
+              (entry: any) =>
+                entry.type === 'task' &&
+                entry.action === 'review_requested' &&
+                entry.target?.id === task2.id,
+            ) &&
+            items.some(
+              (entry: any) =>
+                entry.type === 'project' &&
+                entry.action === 'manager_changed' &&
+                entry.target?.id === project.id,
+            )
+          );
+        },
+        Boolean,
+        'task.review_requested and project.manager_changed recorded in w-activity-log',
+      );
+
       expect(
         (await channel.checkQueue(stack.resourceQueue)).messageCount,
       ).toBe(0);
       expect(
         (await channel.checkQueue(`${stack.resourceQueue}.dlq`)).messageCount,
+      ).toBe(0);
+    } finally {
+      try {
+        await channel?.close();
+      } catch {
+        /* ignore */
+      }
+      try {
+        await broker?.close();
+      } catch {
+        /* ignore */
+      }
+      try {
+        await connection?.close();
+      } catch {
+        /* ignore */
+      }
+      await stack.close();
+    }
+  }, 180_000);
+
+  it('queues approval commands in resource outbox (unroutable, retried) while w-manage-approval is down, keeps publishing events, and completes flows once w-manage-approval starts', async () => {
+    const stack = await startResourceStack({
+      withApproval: false,
+      withActivityLog: true,
+    });
+    let connection: Connection | undefined;
+    let broker: any;
+    let channel: any;
+    try {
+      const { request, users } = stack;
+      connection = await createConnection(stack.mongoUri).asPromise();
+      broker = await amqp.connect(stack.rabbitUri);
+      channel = await broker.createChannel();
+      const outboxCol = connection.collection('event_outbox');
+
+      await request('GET', '/me', 'memberA');
+
+      const project = await request(
+        'POST',
+        '/projects',
+        'senior',
+        {
+          key: 'EC5',
+          name: 'Approval Down Recovery',
+          managerId: users.memberB.id,
+        },
+        201,
+      );
+      await request(
+        'POST',
+        `/projects/${project.id}/members`,
+        'memberB',
+        { userId: users.memberA.id },
+        201,
+      );
+      const task = await request(
+        'POST',
+        `/projects/${project.id}/tasks`,
+        'memberA',
+        { title: 'Approval Down Task', assigneeId: users.memberA.id },
+        201,
+      );
+      await request('POST', `/tasks/${task.id}/status`, 'memberA', {
+        status: 'in_progress',
+      });
+
+      const tsRequestId = randomUUID();
+      const submittedTs = await request(
+        'POST',
+        '/me/timesheets/2026-12-07/submit',
+        'memberA',
+        undefined,
+        200,
+        undefined,
+        { 'x-request-id': tsRequestId },
+      );
+      expect(submittedTs.status).toBe('submitted');
+
+      const taskRequestId = randomUUID();
+      const reviewTask = await request(
+        'POST',
+        `/tasks/${task.id}/status`,
+        'memberA',
+        { status: 'in_review' },
+        200,
+        undefined,
+        { 'x-request-id': taskRequestId },
+      );
+      expect(reviewTask.status).toBe('in_review');
+
+      // While w-manage-approval is down, events keep publishing and reaching activity-log.
+      await eventually(
+        async () => {
+          const tsEvent = await outboxCol.findOne({
+            source: 'w-resource-management',
+            routingKey: 'timesheet.submitted',
+            'envelope.correlationId': tsRequestId,
+          });
+          const taskEvent = await outboxCol.findOne({
+            source: 'w-resource-management',
+            routingKey: 'task.review_requested',
+            'envelope.correlationId': taskRequestId,
+          });
+          return (
+            tsEvent?.status === 'published' &&
+            tsEvent.publishedAt != null &&
+            taskEvent?.status === 'published' &&
+            taskEvent.publishedAt != null
+          );
+        },
+        Boolean,
+        'timesheet.submitted and task.review_requested events published while approval is down',
+      );
+
+      await eventually(
+        async () => {
+          const globalItems = (
+            await request(
+              'GET',
+              '/activities?type=timesheet&action=submitted',
+              'admin',
+            )
+          ).items;
+          const projectItems = (
+            await request(
+              'GET',
+              `/projects/${project.id}/activities`,
+              'memberA',
+            )
+          ).items;
+          return (
+            globalItems.some(
+              (entry: any) => entry.target?.id === submittedTs.id,
+            ) &&
+            projectItems.some(
+              (entry: any) =>
+                entry.type === 'task' &&
+                entry.action === 'review_requested' &&
+                entry.target?.id === task.id,
+            )
+          );
+        },
+        Boolean,
+        'activity-log records events while approval is down',
+      );
+
+      // Head command stays pending in resource outbox as unroutable and is retried.
+      const headCmd = await eventually(
+        async () => {
+          const doc = await outboxCol.findOne({
+            source: 'w-resource-management',
+            kind: 'command',
+            destination: stack.approvalQueue,
+            'envelope.correlationId': tsRequestId,
+          });
+          return doc && doc.attempts >= 2 ? doc : null;
+        },
+        Boolean,
+        'head approval.create_request command retried as unroutable in outbox',
+      );
+      expect(headCmd!.status).toBe('pending');
+      expect(headCmd!.attempts).toBeGreaterThanOrEqual(2);
+      expect(headCmd!.lastError).toMatchObject({
+        name: 'UnroutableCommandError',
+        code: 'UNROUTABLE',
+        category: 'unroutable',
+      });
+
+      const secondCmd = await outboxCol.findOne({
+        source: 'w-resource-management',
+        kind: 'command',
+        destination: stack.approvalQueue,
+        'envelope.correlationId': taskRequestId,
+      });
+      expect(secondCmd).toBeTruthy();
+      expect(secondCmd!.status).toBe('pending');
+
+      // Start w-manage-approval -> outbox delivers queued commands and flows complete.
+      await stack.startApproval();
+
+      await eventually(
+        async () => {
+          const [c1, c2] = await Promise.all([
+            outboxCol.findOne({
+              source: 'w-resource-management',
+              kind: 'command',
+              'envelope.correlationId': tsRequestId,
+            }),
+            outboxCol.findOne({
+              source: 'w-resource-management',
+              kind: 'command',
+              'envelope.correlationId': taskRequestId,
+            }),
+          ]);
+          return (
+            c1?.status === 'published' &&
+            c1.lastError === null &&
+            c1.publishedAt != null &&
+            c2?.status === 'published' &&
+            c2.lastError === null &&
+            c2.publishedAt != null
+          );
+        },
+        Boolean,
+        'queued approval commands published after w-manage-approval starts',
+        30_000,
+      );
+
+      const tsReq = await eventually(
+        async () =>
+          (
+            await request(
+              'GET',
+              '/approvals?subjectType=timesheet',
+              'senior',
+            )
+          ).items.find((item: any) => item.subject?.id === submittedTs.id),
+        Boolean,
+        'timesheet approval request created after recovery',
+        30_000,
+      );
+      expect(tsReq.approvers).toEqual([]);
+
+      const taskReq = await eventually(
+        async () =>
+          (
+            await request('GET', '/approvals?subjectType=task', 'memberB')
+          ).items.find((item: any) => item.subject?.id === task.id),
+        Boolean,
+        'task approval request created after recovery',
+        30_000,
+      );
+      expect(taskReq.approvers).toEqual([users.memberB.id]);
+
+      await request('POST', `/approvals/${tsReq.id}/approve`, 'senior', {
+        note: 'Approved after recovery',
+      });
+      const approvedTs = await eventually(
+        () => request('GET', `/timesheets/${submittedTs.id}`, 'senior'),
+        (sheet: any) => sheet.status === 'approved',
+        'timesheet transitions to approved after recovery',
+      );
+      expect(approvedTs.reviewedBy).toBe(users.senior.id);
+
+      await request('POST', `/approvals/${taskReq.id}/approve`, 'memberB', {
+        note: 'Task approved after recovery',
+      });
+      const doneTask = await eventually(
+        () => request('GET', `/tasks/${task.id}`, 'memberA'),
+        (current: any) => current.status === 'done',
+        'task transitions to done after recovery',
+      );
+      expect(doneTask.reviewedBy).toBe(users.memberB.id);
+
+      await eventually(
+        async () =>
+          (
+            await request(
+              'GET',
+              `/projects/${project.id}/activities`,
+              'memberA',
+            )
+          ).items.some(
+            (entry: any) =>
+              entry.type === 'task' &&
+              entry.action === 'completed' &&
+              entry.target?.id === task.id,
+          ),
+        Boolean,
+        'task.completed recorded in activity-log after recovery',
+      );
+
+      expect(
+        (await channel.checkQueue(`${stack.resourceQueue}.dlq`)).messageCount,
+      ).toBe(0);
+      expect(
+        (await channel.checkQueue(`${stack.approvalQueue}.dlq`)).messageCount,
       ).toBe(0);
     } finally {
       try {

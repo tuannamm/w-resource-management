@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import {
   RequestContext,
   findActivityBlockIssues,
-  findApprovalBlockIssues,
 } from '@lib-infrastructure/core';
 import { routingKeyOf } from '@lib-infrastructure/events';
 import { plainToInstance } from 'class-transformer';
@@ -27,7 +26,7 @@ describe('resource approval integration events', () => {
     process.env.SERVICE_NAME = 'w-resource-management';
   });
 
-  it('declares timesheet.submitted v1 with approval request (no scope, empty approvers) and activity', async () => {
+  it('declares timesheet.submitted v1 with activity', async () => {
     const requestId = randomUUID();
     const userId = randomUUID();
     const data = {
@@ -50,15 +49,7 @@ describe('resource approval integration events', () => {
       actor: { type: 'user', id: userId },
       data,
     });
-    expect(event.approval).toEqual({
-      intent: 'request',
-      subject: {
-        type: 'timesheet',
-        id: data.timesheetId,
-        label: 'Timesheet Alice Nguyen tuần 2026-11-30',
-      },
-      approvers: [],
-    });
+    expect(JSON.parse(JSON.stringify(event))).not.toHaveProperty('approval');
     expect(event.activity).toEqual({
       target: {
         type: 'timesheet',
@@ -66,7 +57,6 @@ describe('resource approval integration events', () => {
         label: 'Timesheet Alice Nguyen tuần 2026-11-30',
       },
     });
-    expect(findApprovalBlockIssues(event.approval)).toEqual([]);
     expect(findActivityBlockIssues(event.activity)).toEqual([]);
     expect(
       await validate(plainToInstance(TimesheetSubmittedData, data)),
@@ -85,7 +75,7 @@ describe('resource approval integration events', () => {
     }
   });
 
-  it('declares task.review_requested v1 with project scope, manager approver, and activity', async () => {
+  it('declares task.review_requested v1 with project activity', async () => {
     const requestId = randomUUID();
     const actorId = randomUUID();
     const data = {
@@ -111,16 +101,7 @@ describe('resource approval integration events', () => {
       actor: { type: 'user', id: actorId },
       data,
     });
-    expect(event.approval).toEqual({
-      intent: 'request',
-      subject: {
-        type: 'task',
-        id: data.taskId,
-        label: data.taskTitle,
-      },
-      scope: { projectId: data.projectId, label: data.projectName },
-      approvers: [data.managerId],
-    });
+    expect(JSON.parse(JSON.stringify(event))).not.toHaveProperty('approval');
     expect(event.activity).toEqual({
       target: {
         type: 'task',
@@ -129,7 +110,6 @@ describe('resource approval integration events', () => {
       },
       scope: { projectId: data.projectId, label: data.projectName },
     });
-    expect(findApprovalBlockIssues(event.approval)).toEqual([]);
     expect(findActivityBlockIssues(event.activity)).toEqual([]);
     expect(
       await validate(plainToInstance(TaskReviewRequestedData, data)),
@@ -148,7 +128,7 @@ describe('resource approval integration events', () => {
     }
   });
 
-  it('declares project.manager_changed v1 with approval reassign and project activity', async () => {
+  it('declares project.manager_changed v1 with project activity', async () => {
     const requestId = randomUUID();
     const actorId = randomUUID();
     const data = {
@@ -173,11 +153,7 @@ describe('resource approval integration events', () => {
       actor: { type: 'user', id: actorId },
       data,
     });
-    expect(event.approval).toEqual({
-      intent: 'reassign',
-      scope: { projectId: data.projectId, label: data.projectName },
-      approvers: [data.managerId],
-    });
+    expect(JSON.parse(JSON.stringify(event))).not.toHaveProperty('approval');
     expect(event.activity).toEqual({
       target: {
         type: 'project',
@@ -186,7 +162,6 @@ describe('resource approval integration events', () => {
       },
       scope: { projectId: data.projectId, label: data.projectName },
     });
-    expect(findApprovalBlockIssues(event.approval)).toEqual([]);
     expect(findActivityBlockIssues(event.activity)).toEqual([]);
     expect(
       await validate(plainToInstance(ProjectManagerChangedData, data)),

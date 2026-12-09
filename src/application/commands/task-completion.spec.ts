@@ -11,10 +11,7 @@ import type { TaskReviewRequestedPayload } from '../ports/task-completion.ports'
 const now = '2026-12-05T09:00:00.000Z';
 const actor = { userId: 'manager', permissions: new Set<string>() };
 
-function fixture(
-  status: Task['status'],
-  extra: Partial<Task> = {},
-) {
+function fixture(status: Task['status'], extra: Partial<Task> = {}) {
   let inTransaction = false;
   const task = {
     title: 'Task title',
@@ -42,6 +39,11 @@ function fixture(
     expect(save).not.toHaveBeenCalled();
     return true;
   });
+  const nextApprovalRevision = jest.fn(async () => {
+    expect(inTransaction).toBe(true);
+    expect(lockManager).toHaveBeenCalledTimes(1);
+    return 1;
+  });
   const save = jest.fn(async () => {
     expect(inTransaction).toBe(true);
     return true;
@@ -59,13 +61,17 @@ function fixture(
     }
   });
   const handler = new ChangeTaskStatusHandler(
-    { find: async () => project, lockManager } as unknown as ProjectRepository,
+    {
+      find: async () => project,
+      lockManager,
+      nextApprovalRevision,
+    } as unknown as ProjectRepository,
     { find: findTask, save } as unknown as TaskRepository,
     { now: () => now },
     { run: run as <T>(fn: () => Promise<T>) => Promise<T> },
     { publish },
   );
-  return { handler, save, publish, run, lockManager };
+  return { handler, save, publish, run, lockManager, nextApprovalRevision };
 }
 
 it('publishes task.review_requested after locking project manager and saving in_progress -> in_review and clears prior review metadata', async () => {
@@ -94,13 +100,16 @@ it('publishes task.review_requested after locking project manager and saving in_
   expect(savedTask).not.toHaveProperty('reviewedBy');
   expect(savedTask).not.toHaveProperty('reviewedAt');
   expect(publish).toHaveBeenCalledTimes(1);
-  expect(publish).toHaveBeenCalledWith({
-    taskId: 'task',
-    projectId: 'project',
-    taskTitle: 'Task title',
-    projectName: 'Project name',
-    managerId: 'manager',
-  });
+  expect(publish).toHaveBeenCalledWith(
+    {
+      taskId: 'task',
+      projectId: 'project',
+      taskTitle: 'Task title',
+      projectName: 'Project name',
+      managerId: 'manager',
+    },
+    1,
+  );
 });
 
 it('throws a TransientTransactionError when project manager lock does not match so UnitOfWork retries', async () => {
@@ -121,13 +130,16 @@ it.each([
   ['in_progress', 'todo'],
   ['in_review', 'in_review'],
   ['done', 'done'],
-] as const)('does not publish or lock project for %s -> %s', async (from, to) => {
-  const { handler, publish, save, lockManager } = fixture(from);
-  await handler.execute(new ChangeTaskStatusCommand(actor, 'task', to));
-  expect(lockManager).not.toHaveBeenCalled();
-  expect(publish).not.toHaveBeenCalled();
-  expect(save).toHaveBeenCalledTimes(from === to ? 0 : 1);
-});
+] as const)(
+  'does not publish or lock project for %s -> %s',
+  async (from, to) => {
+    const { handler, publish, save, lockManager } = fixture(from);
+    await handler.execute(new ChangeTaskStatusCommand(actor, 'task', to));
+    expect(lockManager).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledTimes(from === to ? 0 : 1);
+  },
+);
 
 it.each(['todo', 'in_progress', 'done'] as const)(
   'rejects manual transition in_review -> %s with APPROVAL_PENDING',
@@ -147,17 +159,14 @@ it.each([
   ['done', 'in_progress'],
   ['done', 'in_review'],
   ['done', 'todo'],
-] as const)(
-  'rejects invalid %s -> %s transition',
-  async (from, to) => {
-    const { handler, publish, save } = fixture(from);
-    await expect(
-      handler.execute(new ChangeTaskStatusCommand(actor, 'task', to)),
-    ).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
-    expect(save).not.toHaveBeenCalled();
-    expect(publish).not.toHaveBeenCalled();
-  },
-);
+] as const)('rejects invalid %s -> %s transition', async (from, to) => {
+  const { handler, publish, save } = fixture(from);
+  await expect(
+    handler.execute(new ChangeTaskStatusCommand(actor, 'task', to)),
+  ).rejects.toMatchObject({ code: 'INVALID_TRANSITION' });
+  expect(save).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled();
+});
 
 it('does not publish when the versioned save fails', async () => {
   const { handler, publish, save } = fixture('in_progress');

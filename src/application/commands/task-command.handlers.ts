@@ -174,13 +174,19 @@ export class ChangeTaskStatusHandler {
       task.status = status;
       await saveTask(this.tasks, this.clock, task, version);
       if (status === 'in_review') {
-        await this.events.publish({
-          taskId: task.id,
-          projectId: task.projectId,
-          taskTitle: task.title,
-          projectName: project.name,
-          managerId: project.managerId,
-        });
+        const scopeRevision = await this.projects.nextApprovalRevision(
+          project.id,
+        );
+        await this.events.publish(
+          {
+            taskId: task.id,
+            projectId: task.projectId,
+            taskTitle: task.title,
+            projectName: project.name,
+            managerId: project.managerId,
+          },
+          scopeRevision,
+        );
       }
       return taskView(task, project);
     });

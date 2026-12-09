@@ -1,5 +1,10 @@
 import { Inject } from '@nestjs/common';
 import { CommandHandler, EventBus, QueryHandler } from '@nestjs/cqrs';
+import { CommandBus } from '@lib-infrastructure/events';
+import {
+  CreateApprovalRequestCommand,
+  ReassignApproversCommand,
+} from '../../infrastructure/commands';
 import { UnitOfWork } from '@lib-infrastructure/database';
 import {
   ProjectManagerChangedEvent,
@@ -140,9 +145,19 @@ export class NestSetProjectManagerHandler extends SetProjectManagerHandler {
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
     eventBus: EventBus,
+    commandBus: CommandBus,
   ) {
     super(projects, clock, uow, {
-      publish: (data) => eventBus.publish(new ProjectManagerChangedEvent(data)),
+      publish: async (data, scopeRevision) => {
+        await eventBus.publish(new ProjectManagerChangedEvent(data));
+        commandBus.send(
+          new ReassignApproversCommand({
+            scope: { projectId: data.projectId, label: data.projectName },
+            scopeRevision,
+            approvers: [data.managerId],
+          }),
+        );
+      },
     });
   }
 }
@@ -227,9 +242,20 @@ export class NestChangeTaskStatusHandler extends ChangeTaskStatusHandler {
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
     eventBus: EventBus,
+    commandBus: CommandBus,
   ) {
     super(projects, tasks, clock, uow, {
-      publish: (data) => eventBus.publish(new TaskReviewRequestedEvent(data)),
+      publish: async (data, scopeRevision) => {
+        await eventBus.publish(new TaskReviewRequestedEvent(data));
+        commandBus.send(
+          new CreateApprovalRequestCommand({
+            subject: { type: 'task', id: data.taskId, label: data.taskTitle },
+            scope: { projectId: data.projectId, label: data.projectName },
+            scopeRevision,
+            approvers: [data.managerId],
+          }),
+        );
+      },
     });
   }
 }

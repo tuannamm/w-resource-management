@@ -30,6 +30,7 @@ const projectSchema = new Schema(
     description: String,
     status: String,
     managerId: String,
+    approvalRevision: { type: Number, min: 0 },
     managerAssignedBy: String,
     managerAssignedAt: Date,
     members: [memberSchema],
@@ -173,12 +174,32 @@ export class MongoProjectRepository implements ProjectRepository {
   async save(project: Project, expectedVersion: number): Promise<boolean> {
     const result = await this.model
       .replaceOne(
-        { _id: project.id, version: expectedVersion, deletedAt: null },
+        {
+          _id: project.id,
+          version: expectedVersion,
+          deletedAt: null,
+          approvalRevision: project.approvalRevision ?? { $exists: false },
+        },
         toDocument(project),
         { session: this.uow?.currentSession() },
       )
       .exec();
     return result.modifiedCount === 1;
+  }
+  async nextApprovalRevision(projectId: string): Promise<number> {
+    const session = this.uow?.currentSession();
+    if (!session) throw new Error('Approval revision requires a transaction');
+    const project = await this.model
+      .findOneAndUpdate(
+        { _id: projectId, deletedAt: null, status: 'active' },
+        { $inc: { approvalRevision: 1 } },
+        { returnDocument: 'after', session },
+      )
+      .lean()
+      .exec();
+    if (!project)
+      throw new Error('Project missing while allocating approval revision');
+    return project.approvalRevision as number;
   }
   async lockManager(
     projectId: string,

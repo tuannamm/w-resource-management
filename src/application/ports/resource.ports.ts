@@ -32,8 +32,7 @@ export interface ProjectFilter extends PageRequest {
 }
 
 export type TaskListScope =
-  | { projectId: string }
-  | { projectIds: string[]; assigneeId: string };
+  { projectId: string } | { projectIds: string[]; assigneeId: string };
 
 export interface TaskFilter extends PageRequest {
   scope: TaskListScope;
@@ -50,6 +49,7 @@ export interface ProjectRepository {
   create(project: Project): Promise<void>;
   save(project: Project, expectedVersion: number): Promise<boolean>;
   lockManager(projectId: string, expectedManagerId: string): Promise<boolean>;
+  nextApprovalRevision(projectId: string): Promise<number>;
 }
 export interface TaskRepository {
   find(id: string): Promise<Task | null>;

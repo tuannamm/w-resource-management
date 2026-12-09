@@ -15,12 +15,6 @@ export class TaskReviewRequestedData implements TaskReviewRequestedPayload {
   action: 'review_requested',
   version: 1,
   data: TaskReviewRequestedData,
-  approval: (d: TaskReviewRequestedData) => ({
-    intent: 'request',
-    subject: { type: 'task', id: d.taskId, label: d.taskTitle },
-    scope: { projectId: d.projectId, label: d.projectName },
-    approvers: [d.managerId],
-  }),
   activity: (d: TaskReviewRequestedData) => ({
     target: { type: 'task', id: d.taskId, label: d.taskTitle },
     scope: { projectId: d.projectId, label: d.projectName },

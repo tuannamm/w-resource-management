@@ -24,7 +24,10 @@ export interface TaskReviewRequestedPayload {
 }
 
 export interface TaskReviewRequestedPublisher {
-  publish(data: TaskReviewRequestedPayload): void | Promise<void>;
+  publish(
+    data: TaskReviewRequestedPayload,
+    scopeRevision: number,
+  ): void | Promise<void>;
 }
 
 export interface ProjectManagerChangedPayload {
@@ -35,7 +38,10 @@ export interface ProjectManagerChangedPayload {
 }
 
 export interface ProjectManagerChangedPublisher {
-  publish(data: ProjectManagerChangedPayload): void | Promise<void>;
+  publish(
+    data: ProjectManagerChangedPayload,
+    scopeRevision: number,
+  ): void | Promise<void>;
 }
 
 export interface TimesheetSubmittedPayload {

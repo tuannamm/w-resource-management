@@ -104,6 +104,11 @@ function setup() {
       projects.set(p.id, clone(p));
       return true;
     },
+    nextApprovalRevision: async (id) => {
+      const project = projects.get(id)!;
+      project.approvalRevision = (project.approvalRevision ?? 0) + 1;
+      return project.approvalRevision;
+    },
     lockManager: async (projectId, expectedManagerId) => {
       const p = projects.get(projectId);
       return Boolean(

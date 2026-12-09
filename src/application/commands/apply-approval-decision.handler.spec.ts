@@ -29,6 +29,7 @@ function setup() {
     },
     create: async () => undefined,
     save: async () => true,
+    nextApprovalRevision: async () => 1,
     lockManager: async () => true,
   };
   const taskRepo: TaskRepository = {

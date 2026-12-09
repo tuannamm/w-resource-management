@@ -1,4 +1,8 @@
 import 'reflect-metadata';
+import {
+  CreateApprovalRequestCommand,
+  ReassignApproversCommand,
+} from '../src/infrastructure/commands';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { CqrsModule, EventBus } from '@nestjs/cqrs';
@@ -7,7 +11,11 @@ import {
   UnitOfWork,
   getDatabaseConnectionToken,
 } from '@lib-infrastructure/database';
-import { EventPublishModule } from '@lib-infrastructure/events';
+import {
+  CommandBus,
+  CommandPublishModule,
+  EventPublishModule,
+} from '@lib-infrastructure/events';
 import type { Connection } from 'mongoose';
 import { ChangeTaskStatusCommand } from '../src/application/commands/task.commands';
 import { NestChangeTaskStatusHandler } from '../src/presentation/cqrs/resource.handlers';
@@ -49,6 +57,10 @@ beforeAll(async () => {
       DatabaseModule,
       EventPublishModule.forRoot({ relay: { intervalMs: 60000 } }),
       EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
+      CommandPublishModule.forFeature([
+        CreateApprovalRequestCommand,
+        ReassignApproversCommand,
+      ]),
     ],
   }).compile();
   await testingModule.init();
@@ -64,6 +76,7 @@ beforeAll(async () => {
     { now: () => now },
     uow,
     testingModule.get(EventBus),
+    testingModule.get(CommandBus),
   );
 });
 
@@ -116,7 +129,7 @@ beforeEach(async () => {
   } as Task);
 });
 
-it('rolls back both the saved task and staged outbox row when work fails before commit', async () => {
+it('rolls back the saved task, event and command when work fails before commit', async () => {
   await expect(
     uow.run(async () => {
       await handler.execute(
@@ -128,7 +141,7 @@ it('rolls back both the saved task and staged outbox row when work fails before 
           await connection
             .collection('event_outbox')
             .countDocuments({}, { session: uow.currentSession() }),
-        ).toBe(1);
+        ).toBe(2);
         throw new Error('failure after save and publish');
       });
     }),
@@ -141,9 +154,10 @@ it('rolls back both the saved task and staged outbox row when work fails before 
   expect(await connection.collection('event_outbox').countDocuments({})).toBe(
     0,
   );
+  expect((await projects.find(projectId))?.approvalRevision).toBeUndefined();
 });
 
-it('commits exactly one review_requested row and does not add another on a repeated in_review command', async () => {
+it('commits one review event and one approval command and does not add another on a repeated in_review command', async () => {
   await handler.execute(
     new ChangeTaskStatusCommand(actor, taskId, 'in_review'),
   );
@@ -158,19 +172,28 @@ it('commits exactly one review_requested row and does not add another on a repea
     .collection('event_outbox')
     .find({ source: 'w-resource-management' })
     .toArray();
-  expect(rows).toHaveLength(1);
-  expect(rows[0].routingKey).toBe('task.review_requested');
-  expect(rows[0].envelope.approval).toEqual({
-    intent: 'request',
+  expect(rows).toHaveLength(2);
+  expect((await projects.find(projectId))?.approvalRevision).toBe(1);
+  const command = rows.find((row) => row.kind === 'command')!;
+  expect(command.envelope).toMatchObject({
+    pattern: 'approval.create_request',
+    target: 'w-manage-approval',
+    version: 1,
+  });
+  const event = rows.find((row) => row.kind === 'event')!;
+  expect(event.envelope).not.toHaveProperty('approval');
+  expect(event.routingKey).toBe('task.review_requested');
+  expect(command.envelope.data).toEqual({
     subject: { type: 'task', id: taskId, label: 'Complete atomically' },
     scope: { projectId, label: 'Rollback' },
+    scopeRevision: 1,
     approvers: [actor.userId],
   });
-  expect(rows[0].envelope.activity).toEqual({
+  expect(event.envelope.activity).toEqual({
     target: { type: 'task', id: taskId, label: 'Complete atomically' },
     scope: { projectId, label: 'Rollback' },
   });
-  expect(rows[0].envelope.data).toEqual({
+  expect(event.envelope.data).toEqual({
     taskId,
     projectId,
     taskTitle: 'Complete atomically',

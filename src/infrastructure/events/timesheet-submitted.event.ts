@@ -34,15 +34,6 @@ export class TimesheetSubmittedData implements TimesheetSubmittedPayload {
   action: 'submitted',
   version: 1,
   data: TimesheetSubmittedData,
-  approval: (d: TimesheetSubmittedData) => ({
-    intent: 'request',
-    subject: {
-      type: 'timesheet',
-      id: d.timesheetId,
-      label: timesheetSubjectLabel(d.userLabel, d.weekStart),
-    },
-    approvers: [],
-  }),
   activity: (d: TimesheetSubmittedData) => ({
     target: {
       type: 'timesheet',

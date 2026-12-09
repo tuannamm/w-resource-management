@@ -11,7 +11,10 @@ import { CommandBus } from '@nestjs/cqrs';
 import * as amqp from 'amqplib';
 import type { Collection, Connection } from 'mongoose';
 import { RequestContext } from '@lib-infrastructure/core';
-import { getDatabaseConnectionToken } from '@lib-infrastructure/database';
+import {
+  UnitOfWork,
+  getDatabaseConnectionToken,
+} from '@lib-infrastructure/database';
 import {
   INBOX_COLLECTION,
   OUTBOX_COLLECTION,
@@ -51,11 +54,7 @@ async function freePort(): Promise<number> {
 
 async function until<T>(
   fn: () =>
-    | Promise<T | false | null | undefined>
-    | T
-    | false
-    | null
-    | undefined,
+    Promise<T | false | null | undefined> | T | false | null | undefined,
   timeoutMs = 15_000,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -249,7 +248,56 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     await drainObserver();
   });
 
-  it('publishes timesheet.submitted with approval block, handles rejected -> resubmit -> approved, deduplicates, and ignores non-pending events', async () => {
+  it.each(['timesheet', 'manager'] as const)(
+    'rolls back %s state, event and command together',
+    async (operation) => {
+      const actor = {
+        userId: randomUUID(),
+        permissions: new Set(['projects:manage-all']),
+      };
+      const project = await commandBus.execute(
+        new CreateProjectCommand(actor, {
+          key: 'ROLLBACK',
+          name: 'Rollback',
+          managerId: actor.userId,
+        }),
+      );
+      const uow = app!.get(UnitOfWork);
+      const beforeCount = await outbox.countDocuments({});
+      await expect(
+        uow.run(async () => {
+          if (operation === 'timesheet') {
+            await commandBus.execute(
+              new SubmitTimesheetCommand(actor, '2026-11-30'),
+            );
+          } else {
+            await commandBus.execute(
+              new SetProjectManagerCommand(actor, project.id, randomUUID()),
+            );
+          }
+          uow.beforeCommit(async () => {
+            const staged = await outbox
+              .find({}, { session: uow.currentSession() })
+              .toArray();
+            expect(staged).toHaveLength(beforeCount + 2);
+            expect(await outbox.countDocuments({})).toBe(beforeCount);
+            expect(staged.filter((row) => row.kind === 'command')).toHaveLength(
+              1,
+            );
+            throw new Error('rollback event and command');
+          });
+        }),
+      ).rejects.toThrow('rollback event and command');
+      expect(await outbox.countDocuments({})).toBe(beforeCount);
+      expect(
+        await timeTracking.sheetForWeek(actor.userId, '2026-11-30'),
+      ).toBeNull();
+      expect((await projects.find(project.id))?.managerId).toBe(actor.userId);
+      expect((await projects.find(project.id))?.approvalRevision).toBe(0);
+    },
+  );
+
+  it('publishes timesheet.submitted with a create command, handles rejected -> resubmit -> approved, deduplicates, and ignores non-pending events', async () => {
     const memberId = randomUUID();
     const seniorId = randomUUID();
     const requestId = randomUUID();
@@ -271,17 +319,28 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     );
     expect(submitted).toMatchObject({ status: 'submitted', version: 1 });
 
-    const outboxRow = await outbox.findOne({ routingKey: 'timesheet.submitted' });
+    const outboxRow = await outbox.findOne({
+      routingKey: 'timesheet.submitted',
+    });
     expect(outboxRow).toBeTruthy();
-    expect(outboxRow!.envelope).toMatchObject({
-      type: 'timesheet',
-      action: 'submitted',
-      version: 1,
+    expect(outboxRow!.envelope).not.toHaveProperty('approval');
+    const createCommand = await outbox.findOne({
+      kind: 'command',
+      'envelope.correlationId': requestId,
+    });
+    expect(createCommand?.envelope.data).not.toHaveProperty('scope');
+    expect(createCommand?.envelope.data).not.toHaveProperty('scopeRevision');
+    expect(
+      await outbox.countDocuments({ 'envelope.correlationId': requestId }),
+    ).toBe(2);
+    expect(createCommand?.envelope).toMatchObject({
       source: 'w-resource-management',
-      correlationId: requestId,
       actor: { type: 'user', id: memberId },
-      approval: {
-        intent: 'request',
+      pattern: 'approval.create_request',
+      target: 'w-manage-approval',
+      version: 1,
+      correlationId: requestId,
+      data: {
         subject: {
           type: 'timesheet',
           id: submitted.id,
@@ -289,6 +348,14 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
         },
         approvers: [],
       },
+    });
+    expect(outboxRow!.envelope).toMatchObject({
+      type: 'timesheet',
+      action: 'submitted',
+      version: 1,
+      source: 'w-resource-management',
+      correlationId: requestId,
+      actor: { type: 'user', id: memberId },
       activity: {
         target: {
           type: 'timesheet',
@@ -344,7 +411,9 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       version: 2,
     });
     expect(
-      await inbox.findOne({ _id: `w-resource-management:${rejectEventId}` as any }),
+      await inbox.findOne({
+        _id: `w-resource-management:${rejectEventId}` as any,
+      }),
     ).toBeTruthy();
 
     // Resubmit after rejection -> clears review fields, starts new round.
@@ -485,18 +554,34 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
         ),
     );
     const reviewEvent = await nextObserved('task.review_requested');
+    expect(reviewEvent).not.toHaveProperty('approval');
+    const reviewCommand = await outbox.findOne({
+      kind: 'command',
+      'envelope.correlationId': reviewReqId,
+    });
+    expect(
+      await outbox.countDocuments({ 'envelope.correlationId': reviewReqId }),
+    ).toBe(2);
+    expect(reviewCommand?.envelope).toMatchObject({
+      source: 'w-resource-management',
+      actor: { type: 'user', id: memberId },
+      pattern: 'approval.create_request',
+      target: 'w-manage-approval',
+      version: 1,
+      correlationId: reviewReqId,
+      data: {
+        subject: { type: 'task', id: task.id, label: 'Migrate approvals' },
+        scope: { projectId: project.id, label: 'Resource Migration' },
+        scopeRevision: 1,
+        approvers: [pm1Id],
+      },
+    });
     expect(reviewEvent).toMatchObject({
       type: 'task',
       action: 'review_requested',
       version: 1,
       correlationId: reviewReqId,
       actor: { type: 'user', id: memberId },
-      approval: {
-        intent: 'request',
-        subject: { type: 'task', id: task.id, label: 'Migrate approvals' },
-        scope: { projectId: project.id, label: 'Resource Migration' },
-        approvers: [pm1Id],
-      },
       activity: {
         target: { type: 'task', id: task.id, label: 'Migrate approvals' },
         scope: { projectId: project.id, label: 'Resource Migration' },
@@ -533,19 +618,39 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
         ),
     );
     const managerEvent = await nextObserved('project.manager_changed');
+    expect(managerEvent).not.toHaveProperty('approval');
+    const reassignCommand = await outbox.findOne({
+      kind: 'command',
+      'envelope.correlationId': reassignReqId,
+    });
+    expect(
+      await outbox.countDocuments({ 'envelope.correlationId': reassignReqId }),
+    ).toBe(2);
+    expect(reassignCommand?.envelope).toMatchObject({
+      source: 'w-resource-management',
+      actor: { type: 'user', id: adminId },
+      pattern: 'approval.reassign_approvers',
+      target: 'w-manage-approval',
+      version: 1,
+      correlationId: reassignReqId,
+      data: {
+        scope: { projectId: project.id, label: 'Resource Migration' },
+        scopeRevision: 2,
+        approvers: [pm2Id],
+      },
+    });
     expect(managerEvent).toMatchObject({
       type: 'project',
       action: 'manager_changed',
       version: 1,
       correlationId: reassignReqId,
       actor: { type: 'user', id: adminId },
-      approval: {
-        intent: 'reassign',
-        scope: { projectId: project.id, label: 'Resource Migration' },
-        approvers: [pm2Id],
-      },
       activity: {
-        target: { type: 'project', id: project.id, label: 'Resource Migration' },
+        target: {
+          type: 'project',
+          id: project.id,
+          label: 'Resource Migration',
+        },
         scope: { projectId: project.id, label: 'Resource Migration' },
       },
       data: {
@@ -587,9 +692,9 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       reviewedAt: taskRejectedAt,
       reviewNote: 'Add edge case tests',
     });
-    expect(
-      await outbox.countDocuments({ routingKey: 'task.completed' }),
-    ).toBe(0);
+    expect(await outbox.countDocuments({ routingKey: 'task.completed' })).toBe(
+      0,
+    );
 
     // 4. Resubmit task -> clears old reviewNote/reviewedBy/reviewedAt.
     await RequestContext.run(

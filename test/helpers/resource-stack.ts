@@ -42,6 +42,11 @@ async function until(check, description, timeoutMs = 20000) {
 export async function startResourceStack({
   onMismatch,
   withActivityLog = false,
+  withApproval = true,
+}: {
+  onMismatch?: (difference: any) => void;
+  withActivityLog?: boolean;
+  withApproval?: boolean;
 } = {}) {
   const realm = `resource-test-${randomUUID()}`;
   const database = realm.replaceAll('-', '_');
@@ -69,7 +74,8 @@ export async function startResourceStack({
     gateway,
     http,
     realmCreated = false,
-    identityStarted = false;
+    identityStarted = false,
+    approvalStarted = false;
 
   async function master(url, method = 'GET', body) {
     const response = await fetch(`${keycloak}/admin/${url}`, {
@@ -127,9 +133,11 @@ export async function startResourceStack({
             await channel.deleteQueue(resourceQueue);
             await channel.deleteQueue(`${resourceQueue}.dlq`);
             await channel.deleteExchange(`${resourceQueue}.dlx`);
-            await channel.deleteQueue(approvalQueue);
-            await channel.deleteQueue(`${approvalQueue}.dlq`);
-            await channel.deleteExchange(`${approvalQueue}.dlx`);
+            if (approvalStarted) {
+              await channel.deleteQueue(approvalQueue);
+              await channel.deleteQueue(`${approvalQueue}.dlq`);
+              await channel.deleteExchange(`${approvalQueue}.dlx`);
+            }
             if (withActivityLog) {
               await channel.deleteQueue(activityQueue);
               await channel.deleteQueue(`${activityQueue}.dlq`);
@@ -288,14 +296,7 @@ export async function startResourceStack({
       USERS_ID_FIELD: 'keycloakUserId',
       BOOTSTRAP_ADMIN_USER_ID: users.admin.id,
     };
-    const workers = [
-      ['w-identity', 'IDENTITY_HOST'],
-      ['w-authorization', 'AUTHORIZATION_HOST'],
-      ['w-resource-management', 'RESOURCE_HOST'],
-      ['w-manage-approval', 'APPROVAL_HOST'],
-      ...(withActivityLog ? [['w-activity-log', 'ACTIVITY_LOG_HOST']] : []),
-    ];
-    for (const [name, hostKey] of workers) {
+    async function startWorker(name: string, hostKey: string) {
       const port = await freePort();
       const healthPort = await freePort();
       const directory = sibling(name);
@@ -307,6 +308,7 @@ export async function startResourceStack({
             : name === 'w-activity-log'
               ? activityQueue
               : undefined;
+      if (name === 'w-manage-approval') approvalStarted = true;
       const child = spawn(
         process.execPath,
         [path.join(directory, 'dist/main.js')],
@@ -319,6 +321,9 @@ export async function startResourceStack({
             [hostKey]: '127.0.0.1',
             SERVICE_NAME: name,
             SERVICE_INSTANCE_ID: `${realm}-${name}`,
+            ...(name === 'w-resource-management'
+              ? { RABBITMQ_COMMAND_TARGETS: `w-manage-approval=${approvalQueue}` }
+              : {}),
             ...(serviceQueue
               ? {
                   RABBITMQ_QUEUE: serviceQueue,
@@ -353,19 +358,22 @@ export async function startResourceStack({
       );
       if (name === 'w-identity') identityStarted = true;
     }
-    // Manual bindings simulating RabbitMQ Management setup (RM-D8 / AP-D6).
+    const workers = [
+      ['w-identity', 'IDENTITY_HOST'],
+      ['w-authorization', 'AUTHORIZATION_HOST'],
+      ['w-resource-management', 'RESOURCE_HOST'],
+      ...(withApproval ? [['w-manage-approval', 'APPROVAL_HOST']] : []),
+      ...(withActivityLog ? [['w-activity-log', 'ACTIVITY_LOG_HOST']] : []),
+    ];
+    for (const [name, hostKey] of workers) {
+      await startWorker(name, hostKey);
+    }
+    // Activity log consumes events via catch-all binding; approval uses direct commands (no manual approval bindings).
     const bindBroker = await amqp.connect(rabbitUri);
     try {
       const bindChannel = await bindBroker.createChannel();
       try {
         await bindChannel.assertExchange(exchange, 'topic', { durable: true });
-        for (const routingKey of [
-          'timesheet.submitted',
-          'task.review_requested',
-          'project.manager_changed',
-        ]) {
-          await bindChannel.bindQueue(approvalQueue, exchange, routingKey);
-        }
         if (withActivityLog) {
           await bindChannel.bindQueue(activityQueue, exchange, '#');
         }
@@ -393,13 +401,27 @@ export async function startResourceStack({
       'identity.me.get',
       'authorization.access.resolve',
       'resource.projects.list',
-      'approval.inbox.list',
+      ...(withApproval ? ['approval.inbox.list'] : []),
       ...(withActivityLog ? ['activity.list'] : []),
     ])
       await until(
         async () => (await gateway.discovery.resolve(operation)).length === 1,
         `registry registration for ${operation}`,
       );
+    async function startApproval() {
+      if (approvalStarted) return;
+      await startWorker('w-manage-approval', 'APPROVAL_HOST');
+      for (const operation of [
+        'approval.inbox.list',
+        'approval.approve',
+        'approval.reject',
+      ]) {
+        await until(
+          async () => (await gateway.discovery.resolve(operation)).length === 1,
+          `registry registration for ${operation}`,
+        );
+      }
+    }
     http = await createGatewayApp(gateway);
     await http.init();
     for (const actor of Object.keys(users)) {
@@ -430,6 +452,7 @@ export async function startResourceStack({
       users,
       request,
       close,
+      startApproval,
       mongoUri: dbUri.toString(),
       rabbitUri,
       exchange,

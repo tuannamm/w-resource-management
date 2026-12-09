@@ -16,6 +16,9 @@ it('uses the current transaction session for the task/project reads, manager loc
   const updateOne = jest.fn(async () => ({ matchedCount: 1 }));
   const model = {
     findOne: jest.fn(() => query),
+    findOneAndUpdate: jest.fn(() => ({
+      lean: () => ({ exec: async () => ({ approvalRevision: 7 }) }),
+    })),
     replaceOne: jest.fn(() => ({ exec: async () => ({ modifiedCount: 1 }) })),
     collection: { updateOne },
   };
@@ -37,6 +40,12 @@ it('uses the current transaction session for the task/project reads, manager loc
     { _id: 'project', deletedAt: null, status: 'active', managerId: 'pm-1' },
     { $inc: { managerLockSeq: 1 } },
     { session },
+  );
+  expect(await projects.nextApprovalRevision('project')).toBe(7);
+  expect(model.findOneAndUpdate).toHaveBeenCalledWith(
+    { _id: 'project', deletedAt: null, status: 'active' },
+    { $inc: { approvalRevision: 1 } },
+    { returnDocument: 'after', session },
   );
   expect(
     fromDocument({ _id: 'project', name: 'P', managerLockSeq: 3 }),

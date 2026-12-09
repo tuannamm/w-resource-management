@@ -1,3 +1,8 @@
+import type { CommandBus } from '@lib-infrastructure/events';
+import {
+  CreateApprovalRequestCommand,
+  ReassignApproversCommand,
+} from '../../infrastructure/commands';
 import { randomUUID } from 'node:crypto';
 import type { EventBus } from '@nestjs/cqrs';
 import type { UnitOfWork } from '@lib-infrastructure/database';
@@ -45,8 +50,19 @@ it('publishes TaskReviewRequestedEvent through CQRS while UnitOfWork is active',
         managerId,
       });
     });
+    const send = jest.fn((command) => {
+      expect(active).toBe(true);
+      expect(command).toBeInstanceOf(CreateApprovalRequestCommand);
+      expect(command.data).toEqual({
+        subject: { type: 'task', id: taskId, label: 'Task title' },
+        scope: { projectId, label: 'Project name' },
+        scopeRevision: 1,
+        approvers: [managerId],
+      });
+    });
     const handler = new NestChangeTaskStatusHandler(
       {
+        nextApprovalRevision: async () => 1,
         find: async () => ({
           name: 'Project name',
           id: projectId,
@@ -72,11 +88,13 @@ it('publishes TaskReviewRequestedEvent through CQRS while UnitOfWork is active',
       { now: () => now },
       { run } as UnitOfWork,
       { publish } as unknown as EventBus,
+      { send } as unknown as CommandBus,
     );
     await handler.execute(
       new ChangeTaskStatusCommand(actor, taskId, 'in_review'),
     );
     expect(publish).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
   } finally {
     if (previous === undefined) delete process.env.SERVICE_NAME;
     else process.env.SERVICE_NAME = previous;
@@ -114,8 +132,18 @@ it('publishes ProjectManagerChangedEvent through CQRS while UnitOfWork is active
         managerId: nextManagerId,
       });
     });
+    const send = jest.fn((command) => {
+      expect(active).toBe(true);
+      expect(command).toBeInstanceOf(ReassignApproversCommand);
+      expect(command.data).toEqual({
+        scope: { projectId, label: 'Project name' },
+        scopeRevision: 1,
+        approvers: [nextManagerId],
+      });
+    });
     const handler = new NestSetProjectManagerHandler(
       {
+        nextApprovalRevision: async () => 1,
         find: async () => ({
           name: 'Project name',
           id: projectId,
@@ -130,11 +158,13 @@ it('publishes ProjectManagerChangedEvent through CQRS while UnitOfWork is active
       { now: () => now },
       { run } as UnitOfWork,
       { publish } as unknown as EventBus,
+      { send } as unknown as CommandBus,
     );
     await handler.execute(
       new SetProjectManagerCommand(actor, projectId, nextManagerId),
     );
     expect(publish).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
   } finally {
     if (previous === undefined) delete process.env.SERVICE_NAME;
     else process.env.SERVICE_NAME = previous;
