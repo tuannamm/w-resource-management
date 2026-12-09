@@ -1,5 +1,9 @@
 import type { Project } from '../../domain/project/project';
 import { requireActive, setManager } from '../../domain/project/project';
+import {
+  noopListViewProjector,
+  type ListViewProjector,
+} from '../ports/list-views.ports';
 import type {
   Clock,
   IdGenerator,
@@ -34,6 +38,8 @@ export class CreateProjectHandler {
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
+    private readonly uow: TransactionRunner,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, input, idempotencyKey }: CreateProjectCommand) {
     if (idempotencyKey) {
@@ -44,24 +50,28 @@ export class CreateProjectHandler {
       if (existing) return projectView(requireUnusedOrLive(existing), actor);
     }
     checkDates(input.startDate, input.endDate);
-    const now = this.clock.now();
-    const project: Project = {
-      ...input,
-      id: this.ids.next(),
-      status: 'active',
-      approvalRevision: 0,
-      managerAssignedBy: actor.userId,
-      managerAssignedAt: now,
-      members: [],
-      createdBy: actor.userId,
-      ...(idempotencyKey ? { idempotencyKey } : {}),
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    };
     try {
-      await this.projects.create(project);
+      return await this.uow.run(async () => {
+        const now = this.clock.now();
+        const project: Project = {
+          ...input,
+          id: this.ids.next(),
+          status: 'active',
+          approvalRevision: 0,
+          managerAssignedBy: actor.userId,
+          managerAssignedAt: now,
+          members: [],
+          createdBy: actor.userId,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+          createdAt: now,
+          updatedAt: now,
+          version: 1,
+          deletedAt: null,
+        };
+        await this.projects.create(project);
+        await this.listViews.onProjectCreated(project);
+        return projectView(project, actor);
+      });
     } catch (error) {
       if (!isDuplicate(error)) throw error;
       if (idempotencyKey) {
@@ -73,7 +83,6 @@ export class CreateProjectHandler {
       }
       return fail('PROJECT_KEY_CONFLICT', 'Project key already exists');
     }
-    return projectView(project, actor);
   }
 }
 
@@ -82,6 +91,7 @@ export class UpdateProjectHandler {
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id, input }: UpdateProjectCommand) {
     return this.uow.run(async () => {
@@ -89,6 +99,7 @@ export class UpdateProjectHandler {
       requireManager(actor, project);
       requireActive(project);
       checkVersion(project.version, input.version);
+      const previousName = project.name;
       const { version, ...patch } = input;
       checkDates(
         patch.startDate ?? project.startDate,
@@ -96,6 +107,7 @@ export class UpdateProjectHandler {
       );
       Object.assign(project, patch);
       await saveProject(this.projects, this.clock, project, version);
+      await this.listViews.onProjectUpdated(project, previousName);
       return projectView(project, actor);
     });
   }
@@ -106,6 +118,7 @@ export class ArchiveProjectHandler {
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id }: ArchiveProjectCommand) {
     return this.uow.run(async () => {
@@ -115,6 +128,7 @@ export class ArchiveProjectHandler {
         fail('PROJECT_ARCHIVED', 'Invalid project status');
       project.status = status;
       await saveProject(this.projects, this.clock, project);
+      await this.listViews.onProjectStatusChanged(project);
       return projectView(project, actor);
     });
   }
@@ -125,6 +139,7 @@ export class RestoreProjectHandler {
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id }: RestoreProjectCommand) {
     return this.uow.run(async () => {
@@ -134,6 +149,7 @@ export class RestoreProjectHandler {
         fail('PROJECT_NOT_ARCHIVED', 'Invalid project status');
       project.status = status;
       await saveProject(this.projects, this.clock, project);
+      await this.listViews.onProjectStatusChanged(project);
       return projectView(project, actor);
     });
   }
@@ -144,6 +160,7 @@ export class DeleteProjectHandler {
     private readonly projects: ProjectRepository,
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id }: DeleteProjectCommand) {
     return this.uow.run(async () => {
@@ -152,6 +169,7 @@ export class DeleteProjectHandler {
         fail('PROJECT_NOT_ARCHIVED', 'Project must be archived');
       project.deletedAt = this.clock.now();
       await saveProject(this.projects, this.clock, project);
+      await this.listViews.onProjectDeleted(project.id);
       return null;
     });
   }
@@ -163,6 +181,7 @@ export class SetProjectManagerHandler {
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
     private readonly events: ProjectManagerChangedPublisher,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id, userId }: SetProjectManagerCommand) {
     return this.uow.run(async () => {
@@ -171,6 +190,7 @@ export class SetProjectManagerHandler {
       if (!setManager(project, userId, actor.userId, this.clock.now()))
         return projectView(project, actor);
       await saveProject(this.projects, this.clock, project);
+      await this.listViews.onProjectManagerChanged(project);
       const scopeRevision = await this.projects.nextApprovalRevision(
         project.id,
       );

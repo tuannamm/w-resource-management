@@ -1,4 +1,4 @@
-import { Controller } from '@nestjs/common';
+import { Controller, Inject } from '@nestjs/common';
 import { Payload } from '@nestjs/microservices';
 import {
   ConsumedEvent,
@@ -15,6 +15,11 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { ApplyApprovalDecisionHandler } from '../../application/commands/apply-approval-decision.handler';
+import {
+  noopListViewProjector,
+  type ListViewProjector,
+} from '../../application/ports/list-views.ports';
+import { LIST_VIEW_PROJECTOR } from '../../bootstrap/tokens';
 
 export const MAX_APPROVAL_NOTE_LENGTH = 1000;
 
@@ -26,6 +31,17 @@ export class ApprovalDecisionSubjectData {
   @IsString()
   @Matches(/\S/)
   id!: string;
+}
+
+export class ApprovalRequestCreatedData {
+  @IsString()
+  @Matches(/\S/)
+  requestId!: string;
+
+  @IsDefined()
+  @ValidateNested()
+  @Type(() => ApprovalDecisionSubjectData)
+  subject!: ApprovalDecisionSubjectData;
 }
 
 export class ApprovalRequestApprovedData {
@@ -74,7 +90,27 @@ export class ApprovalRequestRejectedData {
 
 @Controller()
 export class ApprovalEventsController {
-  constructor(private readonly decisions: ApplyApprovalDecisionHandler) {}
+  constructor(
+    private readonly decisions: ApplyApprovalDecisionHandler,
+    @Inject(LIST_VIEW_PROJECTOR)
+    private readonly listViews: ListViewProjector = noopListViewProjector,
+  ) {}
+
+  @ConsumedEvent({
+    type: 'approval_request',
+    action: 'created',
+    version: 1,
+    data: ApprovalRequestCreatedData,
+  })
+  async onCreated(
+    @Payload() event: ConsumedEnvelope<ApprovalRequestCreatedData>,
+  ): Promise<void> {
+    await this.listViews.onApprovalRequestCreated({
+      requestId: event.data.requestId,
+      subjectType: event.data.subject.type,
+      subjectId: event.data.subject.id,
+    });
+  }
 
   @ConsumedEvent({
     type: 'approval_request',

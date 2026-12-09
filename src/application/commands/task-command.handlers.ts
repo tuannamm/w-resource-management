@@ -6,6 +6,10 @@ import {
 } from '../../domain/project/project-access';
 import type { Task } from '../../domain/task/task';
 import { changeTaskStatus } from '../../domain/task/task-status';
+import {
+  noopListViewProjector,
+  type ListViewProjector,
+} from '../ports/list-views.ports';
 import type {
   Clock,
   IdGenerator,
@@ -62,6 +66,7 @@ export class CreateTaskHandler {
     private readonly ids: IdGenerator,
     private readonly uow: TransactionRunner,
     private readonly events: TaskAssignedPublisher,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, projectId, input, key }: CreateTaskCommand) {
     if (key) {
@@ -122,6 +127,7 @@ export class CreateTaskHandler {
           deletedAt: null,
         };
         await this.tasks.create(task);
+        await this.listViews.onTaskCreated(task, project);
         if (task.assigneeId !== null) {
           await this.events.publish({
             taskId: task.id,
@@ -149,21 +155,32 @@ export class UpdateTaskHandler {
     private readonly projects: ProjectRepository,
     private readonly tasks: TaskRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id, input }: UpdateTaskCommand) {
-    const { task, project } = await loadTask(
-      this.projects,
-      this.tasks,
-      id,
-      actor,
-    );
-    requireActive(project);
-    requireTaskEditor(actor, project, task);
-    checkVersion(task.version, input.version);
-    const { version, ...patch } = input;
-    Object.assign(task, patch);
-    await saveTask(this.tasks, this.clock, task, version);
-    return taskView(task, project);
+    return this.uow.run(async () => {
+      const { task, project } = await loadTask(
+        this.projects,
+        this.tasks,
+        id,
+        actor,
+      );
+      requireActive(project);
+      requireTaskEditor(actor, project, task);
+      checkVersion(task.version, input.version);
+      const locked = await this.projects.lockActiveForTask(project.id, {
+        expectedVersion: project.version,
+      });
+      if (!locked) {
+        throw createProjectTaskLockConflictError();
+      }
+      const { version, ...patch } = input;
+      Object.assign(task, patch);
+      await saveTask(this.tasks, this.clock, task, version);
+      await this.listViews.onTaskUpdated(task);
+      return taskView(task, project);
+    });
   }
 }
 
@@ -174,6 +191,7 @@ export class ChangeTaskStatusHandler {
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
     private readonly events: TaskReviewRequestedPublisher,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id, status, version }: ChangeTaskStatusCommand) {
     return this.uow.run(async () => {
@@ -186,6 +204,7 @@ export class ChangeTaskStatusHandler {
       requireActive(project);
       requireTaskEditor(actor, project, task);
       checkVersion(task.version, version);
+      const previousStatus = task.status;
       if (!changeTaskStatus(task.status, status))
         return taskView(task, project);
       if (status === 'in_review') {
@@ -199,9 +218,17 @@ export class ChangeTaskStatusHandler {
         delete task.reviewedBy;
         delete task.reviewedAt;
         delete task.reviewNote;
+      } else {
+        const locked = await this.projects.lockActiveForTask(project.id, {
+          expectedVersion: project.version,
+        });
+        if (!locked) {
+          throw createProjectTaskLockConflictError();
+        }
       }
       task.status = status;
       await saveTask(this.tasks, this.clock, task, version);
+      await this.listViews.onTaskStatusChanged(task, previousStatus);
       if (status === 'in_review') {
         const scopeRevision = await this.projects.nextApprovalRevision(
           project.id,
@@ -229,6 +256,7 @@ export class AssignTaskHandler {
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
     private readonly events: TaskAssignedPublisher,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id, assigneeId }: AssignTaskCommand) {
     return this.uow.run(async () => {
@@ -259,6 +287,7 @@ export class AssignTaskHandler {
       }
       task.assigneeId = assigneeId;
       await saveTask(this.tasks, this.clock, task);
+      await this.listViews.onTaskAssigned(task);
       if (assigneeId !== null) {
         await this.events.publish({
           taskId: task.id,
@@ -279,18 +308,29 @@ export class DeleteTaskHandler {
     private readonly projects: ProjectRepository,
     private readonly tasks: TaskRepository,
     private readonly clock: Clock,
+    private readonly uow: TransactionRunner,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id }: DeleteTaskCommand) {
-    const { task, project } = await loadTask(
-      this.projects,
-      this.tasks,
-      id,
-      actor,
-    );
-    requireActive(project);
-    requireManager(actor, project);
-    task.deletedAt = this.clock.now();
-    await saveTask(this.tasks, this.clock, task);
-    return null;
+    return this.uow.run(async () => {
+      const { task, project } = await loadTask(
+        this.projects,
+        this.tasks,
+        id,
+        actor,
+      );
+      requireActive(project);
+      requireManager(actor, project);
+      const locked = await this.projects.lockActiveForTask(project.id, {
+        expectedVersion: project.version,
+      });
+      if (!locked) {
+        throw createProjectTaskLockConflictError();
+      }
+      task.deletedAt = this.clock.now();
+      await saveTask(this.tasks, this.clock, task);
+      await this.listViews.onTaskDeleted(task);
+      return null;
+    });
   }
 }

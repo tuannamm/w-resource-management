@@ -64,6 +64,7 @@ function fixture(status: Task['status'], extra: Partial<Task> = {}) {
     {
       find: async () => project,
       lockManager,
+      lockActiveForTask: jest.fn(async () => true),
       nextApprovalRevision,
     } as unknown as ProjectRepository,
     { find: findTask, save } as unknown as TaskRepository,

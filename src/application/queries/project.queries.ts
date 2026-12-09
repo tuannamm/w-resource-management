@@ -1,9 +1,9 @@
 import type { Actor } from '../../domain/project/project-access';
-import type { ProjectFilter } from '../ports/resource.ports';
+import type { ProjectListViewFilter } from '../ports/list-views.ports';
 export class ListProjectsQuery {
   constructor(
     readonly actor: Actor,
-    readonly filter: Omit<ProjectFilter, 'participantId'>,
+    readonly filter: Omit<ProjectListViewFilter, 'participantId'>,
   ) {}
 }
 

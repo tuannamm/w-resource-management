@@ -1,11 +1,13 @@
 import type { Project } from '../../domain/project/project';
 import type { Task } from '../../domain/task/task';
 import type { Timesheet } from '../../domain/time-tracking/time-tracking';
+import { noopListViewProjector } from '../ports/list-views.ports';
 import type {
   ProjectRepository,
   TaskRepository,
 } from '../ports/resource.ports';
 import type { TaskCompletedData } from '../ports/task-completion.ports';
+import type { TaskListViewRecord } from '../read-models/list-views.types';
 import { FakeClock, FakeRepository } from '../time-tracking/fakes.spec';
 import { ApplyApprovalDecisionHandler } from './apply-approval-decision.handler';
 
@@ -24,9 +26,6 @@ function setup() {
       return p && !p.deletedAt ? structuredClone(p) : null;
     },
     findByIdempotency: async () => null,
-    list: async () => {
-      throw new Error('unused');
-    },
     create: async () => undefined,
     save: async () => true,
     nextApprovalRevision: async () => 1,
@@ -39,9 +38,6 @@ function setup() {
       return t && !t.deletedAt ? structuredClone(t) : null;
     },
     findByIdempotency: async () => null,
-    list: async () => {
-      throw new Error('unused');
-    },
     nextNumber: async () => 1,
     create: async () => undefined,
     save: async (task, expectedVersion) => {
@@ -97,6 +93,7 @@ function setup() {
     version: 1,
   } as Timesheet);
 
+  const taskViews = new Map<string, TaskListViewRecord>();
   const handler = new ApplyApprovalDecisionHandler(
     projectRepo,
     taskRepo,
@@ -108,9 +105,11 @@ function setup() {
     },
     timeTracking,
     new FakeClock(),
+    noopListViewProjector,
+    { findById: async (id) => taskViews.get(id) ?? null },
   );
 
-  return { handler, projects, tasks, timeTracking, completedEvents };
+  return { handler, projects, tasks, timeTracking, completedEvents, taskViews };
 }
 
 describe('ApplyApprovalDecisionHandler', () => {
@@ -301,6 +300,122 @@ describe('ApplyApprovalDecisionHandler', () => {
       expect(tasks.get('task-1')?.status).toBe(status);
       expect(tasks.get('task-1')?.version).toBe(2);
       expect(completedEvents).toHaveLength(0);
+    },
+  );
+
+  it.each(['approved', 'rejected'] as const)(
+    'ignores %s task decision when project is archived or deleted',
+    async (decision) => {
+      const archivedSetup = setup();
+      archivedSetup.projects.get('proj-1')!.status = 'archived';
+      expect(
+        await archivedSetup.handler.execute({
+          decision,
+          requestId: 'req-archived',
+          subject: { type: 'task', id: 'task-1' },
+          decidedBy: 'pm-1',
+          occurredAt: decidedAtIso,
+        }),
+      ).toBe('ignored');
+      expect(archivedSetup.tasks.get('task-1')?.status).toBe('in_review');
+      expect(archivedSetup.completedEvents).toHaveLength(0);
+
+      const deletedSetup = setup();
+      deletedSetup.projects.get('proj-1')!.deletedAt = nowIso;
+      expect(
+        await deletedSetup.handler.execute({
+          decision,
+          requestId: 'req-deleted',
+          subject: { type: 'task', id: 'task-1' },
+          decidedBy: 'pm-1',
+          occurredAt: decidedAtIso,
+        }),
+      ).toBe('ignored');
+      expect(deletedSetup.tasks.get('task-1')?.status).toBe('in_review');
+      expect(deletedSetup.completedEvents).toHaveLength(0);
+    },
+  );
+
+  it('ignores stale approval decision when task view tracks a newer pending requestId', async () => {
+    const { handler, tasks, taskViews, completedEvents } = setup();
+    taskViews.set('task-1', {
+      id: 'task-1',
+      projectId: 'proj-1',
+      projectKey: 'PRJ',
+      projectName: 'Platform',
+      key: 'PRJ-1',
+      number: 1,
+      title: 'Ship RM1',
+      status: 'in_review',
+      priority: 'medium',
+      dueDate: null,
+      assigneeId: 'mem-1',
+      assigneeName: null,
+      participantIds: ['pm-1', 'mem-1'],
+      approval: { pending: true, requestId: 'req-round-2', approverIds: ['pm-1'] },
+      updatedAt: nowIso,
+      createdAt: nowIso,
+      sourceVersion: 2,
+    });
+    const outcome = await handler.execute({
+      decision: 'approved',
+      requestId: 'req-round-1',
+      subject: { type: 'task', id: 'task-1' },
+      decidedBy: 'pm-1',
+      occurredAt: decidedAtIso,
+    });
+    expect(outcome).toBe('ignored');
+    expect(tasks.get('task-1')?.status).toBe('in_review');
+    expect(completedEvents).toHaveLength(0);
+  });
+
+  it.each(['approved', 'rejected'] as const)(
+    'R2: ignores %s decision for already-decided requestId even when view.approval is null',
+    async (decision) => {
+      const { handler, tasks, taskViews, completedEvents } = setup();
+      taskViews.set('task-1', {
+        id: 'task-1',
+        projectId: 'proj-1',
+        projectKey: 'PRJ',
+        projectName: 'Platform',
+        key: 'PRJ-1',
+        number: 1,
+        title: 'Ship RM1',
+        status: 'in_review',
+        priority: 'medium',
+        dueDate: null,
+        assigneeId: 'mem-1',
+        assigneeName: null,
+        participantIds: ['pm-1', 'mem-1'],
+        approval: null,
+        decidedRequestIds: ['req-round-1'],
+        updatedAt: nowIso,
+        createdAt: nowIso,
+        sourceVersion: 3,
+      });
+
+      const ignoredOutcome = await handler.execute({
+        decision,
+        requestId: 'req-round-1',
+        subject: { type: 'task', id: 'task-1' },
+        decidedBy: 'pm-1',
+        occurredAt: decidedAtIso,
+      });
+      expect(ignoredOutcome).toBe('ignored');
+      expect(tasks.get('task-1')?.status).toBe('in_review');
+      expect(completedEvents).toHaveLength(0);
+
+      const round2Outcome = await handler.execute({
+        decision,
+        requestId: 'req-round-2',
+        subject: { type: 'task', id: 'task-1' },
+        decidedBy: 'pm-1',
+        occurredAt: decidedAtIso,
+      });
+      expect(round2Outcome).toBe('applied');
+      expect(tasks.get('task-1')?.status).toBe(
+        decision === 'approved' ? 'done' : 'in_progress',
+      );
     },
   );
 });

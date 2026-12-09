@@ -19,6 +19,7 @@ import {
   TaskAssignedEvent,
   TaskReviewRequestedEvent,
 } from '../../infrastructure/events';
+import { noopListViewProjector } from '../../application/ports/list-views.ports';
 import { AddProjectMemberCommand } from '../../application/commands/member.commands';
 import { SetProjectManagerCommand } from '../../application/commands/project.commands';
 import {
@@ -99,6 +100,7 @@ it('publishes TaskReviewRequestedEvent through CQRS while UnitOfWork is active',
       { run } as UnitOfWork,
       { publish } as unknown as EventBus,
       { send } as unknown as CommandBus,
+      noopListViewProjector,
     );
     await handler.execute(
       new ChangeTaskStatusCommand(actor, taskId, 'in_review'),
@@ -169,6 +171,7 @@ it('publishes ProjectManagerChangedEvent through CQRS while UnitOfWork is active
       { run } as UnitOfWork,
       { publish } as unknown as EventBus,
       { send } as unknown as CommandBus,
+      noopListViewProjector,
     );
     await handler.execute(
       new SetProjectManagerCommand(actor, projectId, nextManagerId),
@@ -228,6 +231,7 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
       { next: () => taskId },
       { run } as UnitOfWork,
       { publish } as unknown as EventBus,
+      noopListViewProjector,
     );
     await createHandler.execute(
       new CreateTaskCommand(actor, projectId, {
@@ -257,6 +261,7 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
       { now: () => now },
       { run } as UnitOfWork,
       { publish } as unknown as EventBus,
+      noopListViewProjector,
     );
     await assignHandler.execute(
       new AssignTaskCommand(actor, taskId, actor.userId),
@@ -326,6 +331,7 @@ it('publishes ProjectMemberAddedEvent through CQRS while UnitOfWork is active', 
       { now: () => now },
       { run } as UnitOfWork,
       { publish } as unknown as EventBus,
+      noopListViewProjector,
     );
     await handler.execute(
       new AddProjectMemberCommand(actor, projectId, memberId),

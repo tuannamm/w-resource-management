@@ -44,7 +44,18 @@ it('uses the current transaction session for the task/project reads, manager loc
   await tasks.find('task');
   await tasks.findByIdempotency('actor-1', 'key-1');
   await projects.find('project');
-  expect(query.session.mock.calls).toEqual([[session], [session], [session]]);
+  await projects.findByIdempotency('actor-1', 'key-2');
+  expect(query.session.mock.calls).toEqual([
+    [session],
+    [session],
+    [session],
+    [session],
+  ]);
+  await projects.create({ id: 'project-new', key: 'PRJ', version: 1 } as any);
+  expect(model.create).toHaveBeenCalledWith(
+    [expect.objectContaining({ _id: 'project-new', key: 'PRJ', version: 1 })],
+    { session },
+  );
   expect(await tasks.countOpen('project', 'member')).toBe(2);
   expect(countQuery.session).toHaveBeenCalledWith(session);
   expect(await tasks.reassignOpen('project', 'member', 'pm-1', '2026-12-09T00:00:00.000Z')).toBe(1);

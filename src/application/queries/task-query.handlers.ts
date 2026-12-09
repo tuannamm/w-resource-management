@@ -1,60 +1,54 @@
-import type { Project } from '../../domain/project/project';
+import type {
+  ProjectListViewReader,
+  TaskListViewReader,
+} from '../ports/list-views.ports';
 import type {
   ProjectRepository,
   TaskRepository,
 } from '../ports/resource.ports';
-import { loadProject, loadTask } from '../resource-support';
+import { toTaskListItem } from '../read-models/list-view.mappers';
+import { canReadAll, fail, loadTask } from '../resource-support';
 import { taskView } from '../resource-view';
 
 import { GetTaskQuery, ListMyTasksQuery, ListTasksQuery } from './task.queries';
 export class ListTasksHandler {
   constructor(
-    private readonly projects: ProjectRepository,
-    private readonly tasks: TaskRepository,
+    private readonly projectViews: ProjectListViewReader,
+    private readonly taskViews: TaskListViewReader,
   ) {}
   async execute({ actor, projectId, filter }: ListTasksQuery) {
-    const project = await loadProject(this.projects, projectId, actor);
-    const result = await this.tasks.list({
+    const project = await this.projectViews.findById(projectId);
+    const unrestricted = canReadAll(actor);
+    if (!project || (!unrestricted && !project.participantIds.includes(actor.userId))) {
+      return fail('PROJECT_NOT_FOUND', 'Project not found');
+    }
+    const result = await this.taskViews.list({
       ...filter,
-      scope: { projectId },
+      scope: {
+        projectId,
+        ...(unrestricted ? {} : { participantId: actor.userId }),
+      },
     });
     return {
       ...result,
-      items: result.items.map((task) => taskView(task, project)),
+      items: result.items.map(toTaskListItem),
     };
   }
 }
 
 export class ListMyTasksHandler {
-  constructor(
-    private readonly projects: ProjectRepository,
-    private readonly tasks: TaskRepository,
-  ) {}
+  constructor(private readonly taskViews: TaskListViewReader) {}
   async execute({ actor, filter }: ListMyTasksQuery) {
-    const projects: Project[] = [];
-    let cursor: string | undefined;
-    do {
-      const found = await this.projects.list({
-        participantId: actor.userId,
-        limit: 100,
-        ...(cursor ? { cursor } : {}),
-      });
-      projects.push(...found.items);
-      cursor = found.pageInfo.nextCursor ?? undefined;
-    } while (cursor);
-    const byId = new Map(projects.map((project) => [project.id, project]));
-    const result = await this.tasks.list({
+    const result = await this.taskViews.list({
       ...filter,
       scope: {
-        projectIds: [...byId.keys()],
         assigneeId: actor.userId,
+        participantId: actor.userId,
       },
     });
     return {
-      items: result.items.map((task) =>
-        taskView(task, byId.get(task.projectId)!),
-      ),
-      pageInfo: result.pageInfo,
+      ...result,
+      items: result.items.map(toTaskListItem),
     };
   }
 }

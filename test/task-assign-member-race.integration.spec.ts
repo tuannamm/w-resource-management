@@ -104,6 +104,8 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
 
   async function seed() {
     await connection.collection(OUTBOX_COLLECTION).deleteMany({});
+    await connection.collection('project_list_view').deleteMany({});
+    await connection.collection('task_list_view').deleteMany({});
     await connection.collection('tasks').deleteMany({});
     await connection.collection('task_counters').deleteMany({});
     await connection.collection('projects').deleteMany({});
@@ -177,7 +179,6 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
         return result;
       },
       findByIdempotency: (actorId, key) => repo.findByIdempotency(actorId, key),
-      list: (filter) => repo.list(filter),
       create: (project) => repo.create(project),
       save: async (project, expectedVersion) => {
         saveCalls += 1;

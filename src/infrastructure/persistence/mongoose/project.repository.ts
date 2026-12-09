@@ -1,18 +1,11 @@
 import type { UnitOfWork } from '@lib-infrastructure/database';
-import { paginate } from '@lib-infrastructure/database';
 import { Schema, type Connection, type Model } from 'mongoose';
 import type {
-  Page,
-  ProjectFilter,
   ProjectRepository,
   ProjectTaskLockExpectation,
 } from '../../../application/ports/resource.ports';
-import {
-  PROJECT_NAME_COLLATION,
-  projectListSpec,
-} from '../../../bootstrap/list-specs';
 import type { Project } from '../../../domain/project/project';
-import { escapeRegex, fromDocument, toDocument } from './persistence-mapper';
+import { fromDocument, toDocument } from './persistence-mapper';
 
 const memberSchema = new Schema(
   {
@@ -47,12 +40,6 @@ const projectSchema = new Schema(
   { collection: 'projects', versionKey: false },
 );
 
-const activeOnly = { partialFilterExpression: { deletedAt: null } } as const;
-const activeVi = {
-  ...activeOnly,
-  collation: PROJECT_NAME_COLLATION,
-} as const;
-
 projectSchema.index({ key: 1 }, { unique: true });
 projectSchema.index(
   { createdBy: 1, idempotencyKey: 1 },
@@ -60,40 +47,6 @@ projectSchema.index(
     unique: true,
     partialFilterExpression: { idempotencyKey: { $type: 'string' } },
   },
-);
-// Keyset pagination indexes: { ...equalityFilters, sortField: 1, _id: 1 }
-projectSchema.index({ createdAt: 1, _id: 1 }, activeOnly);
-projectSchema.index({ name: 1, _id: 1 }, activeVi);
-projectSchema.index({ key: 1, _id: 1 }, activeOnly);
-
-projectSchema.index({ status: 1, createdAt: 1, _id: 1 }, activeOnly);
-projectSchema.index({ status: 1, name: 1, _id: 1 }, activeVi);
-projectSchema.index({ status: 1, key: 1, _id: 1 }, activeOnly);
-
-projectSchema.index({ managerId: 1, createdAt: 1, _id: 1 }, activeOnly);
-projectSchema.index({ 'members.userId': 1, createdAt: 1, _id: 1 }, activeOnly);
-projectSchema.index({ managerId: 1, name: 1, _id: 1 }, activeVi);
-projectSchema.index({ 'members.userId': 1, name: 1, _id: 1 }, activeVi);
-projectSchema.index({ managerId: 1, key: 1, _id: 1 }, activeOnly);
-projectSchema.index({ 'members.userId': 1, key: 1, _id: 1 }, activeOnly);
-
-projectSchema.index(
-  { managerId: 1, status: 1, createdAt: 1, _id: 1 },
-  activeOnly,
-);
-projectSchema.index(
-  { 'members.userId': 1, status: 1, createdAt: 1, _id: 1 },
-  activeOnly,
-);
-projectSchema.index({ managerId: 1, status: 1, name: 1, _id: 1 }, activeVi);
-projectSchema.index(
-  { 'members.userId': 1, status: 1, name: 1, _id: 1 },
-  activeVi,
-);
-projectSchema.index({ managerId: 1, status: 1, key: 1, _id: 1 }, activeOnly);
-projectSchema.index(
-  { 'members.userId': 1, status: 1, key: 1, _id: 1 },
-  activeOnly,
 );
 
 export class MongoProjectRepository implements ProjectRepository {
@@ -128,48 +81,17 @@ export class MongoProjectRepository implements ProjectRepository {
   ): Promise<Project | null> {
     const document = await this.model
       .findOne({ createdBy: actorId, idempotencyKey: key })
+      .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
     return document ? fromDocument<Project>(document) : null;
   }
-  async list(filter: ProjectFilter): Promise<Page<Project>> {
-    const baseScope: Record<string, unknown> = {
-      deletedAt: null,
-      ...(filter.participantId
-        ? {
-            $or: [
-              { managerId: filter.participantId },
-              { 'members.userId': filter.participantId },
-            ],
-          }
-        : {}),
-    };
-    const userFilter: Record<string, unknown> = {
-      ...(filter.status ? { status: filter.status } : {}),
-      ...(filter.search
-        ? {
-            $or: [
-              { key: { $regex: escapeRegex(filter.search), $options: 'i' } },
-              { name: { $regex: escapeRegex(filter.search), $options: 'i' } },
-            ],
-          }
-        : {}),
-    };
-    return paginate<Project>(this.model, {
-      spec: projectListSpec,
-      request: {
-        sort: filter.sort,
-        order: filter.order,
-        limit: filter.limit,
-        cursor: filter.cursor,
-        anchor: filter.anchor,
-      },
-      baseScope,
-      filter: userFilter,
-      map: (item) => fromDocument<Project>(item),
-    });
-  }
   async create(project: Project): Promise<void> {
+    const session = this.uow?.currentSession();
+    if (session) {
+      await this.model.create([toDocument(project)], { session });
+      return;
+    }
     await this.model.create(toDocument(project));
   }
   async save(project: Project, expectedVersion: number): Promise<boolean> {

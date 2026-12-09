@@ -1,0 +1,95 @@
+import type { Project } from '../../domain/project/project';
+import type { TaskPriority } from '../../domain/task/task';
+import type { TaskStatus } from '../../domain/task/task-status';
+
+export interface ProjectTaskCounts {
+  todo: number;
+  in_progress: number;
+  in_review: number;
+  done: number;
+}
+
+export interface ProjectListViewRecord {
+  id: string;
+  name: string;
+  key: string;
+  status: Project['status'];
+  managerId: string;
+  managerName: string | null;
+  memberCount: number;
+  participantIds: string[];
+  taskCounts: ProjectTaskCounts;
+  lastActivityAt: string;
+  createdAt: string;
+  sourceVersion: number;
+}
+
+export interface ProjectListItem {
+  id: string;
+  name: string;
+  key: string;
+  status: Project['status'];
+  managerId: string;
+  managerName: string | null;
+  memberCount: number;
+  taskCounts: ProjectTaskCounts;
+  lastActivityAt: string;
+  createdAt: string;
+  myRole: 'manager' | 'member' | null;
+}
+
+export interface TaskApprovalView {
+  pending: boolean;
+  approverIds: string[];
+}
+
+export interface TaskApprovalRecord extends TaskApprovalView {
+  requestId?: string;
+}
+
+export interface TaskListViewRecord {
+  id: string;
+  projectId: string;
+  projectKey: string;
+  projectName: string;
+  key: string;
+  number: number;
+  title: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  dueDate: string | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  participantIds: string[];
+  approval: TaskApprovalRecord | null;
+  decidedRequestIds?: string[];
+  updatedAt: string;
+  createdAt: string;
+  sourceVersion: number;
+}
+
+export interface TaskListItem {
+  id: string;
+  projectId: string;
+  projectKey: string;
+  projectName: string;
+  key: string;
+  number: number;
+  title: string;
+  status: TaskStatus;
+  priority: TaskPriority;
+  dueDate: string | null;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  approval: TaskApprovalView | null;
+  updatedAt: string;
+  createdAt: string;
+}
+
+export interface RebuildApprovalSnapshot {
+  requestId: string;
+  status: 'pending' | 'approved' | 'rejected';
+  approvers?: readonly string[];
+  createdAt: string;
+  updatedAt: string;
+}

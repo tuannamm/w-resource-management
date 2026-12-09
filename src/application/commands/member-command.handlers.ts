@@ -3,6 +3,10 @@ import {
   requireActive,
   requireReassignee,
 } from '../../domain/project/project';
+import {
+  noopListViewProjector,
+  type ListViewProjector,
+} from '../ports/list-views.ports';
 import type {
   Clock,
   ProjectRepository,
@@ -30,6 +34,7 @@ export class AddProjectMemberHandler {
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
     private readonly events: ProjectMemberAddedPublisher,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id, userId, key }: AddProjectMemberCommand) {
     return this.uow.run(async () => {
@@ -45,6 +50,7 @@ export class AddProjectMemberHandler {
       );
       if (member !== prior) {
         await saveProject(this.projects, this.clock, project);
+        await this.listViews.onProjectParticipantsChanged(project);
         await this.events.publish({
           projectId: project.id,
           projectName: project.name,
@@ -62,6 +68,7 @@ export class RemoveProjectMemberHandler {
     private readonly tasks: TaskRepository,
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
   ) {}
   async execute({ actor, id, userId, reassignTo }: RemoveProjectMemberCommand) {
     return this.uow.run(async () => {
@@ -82,24 +89,50 @@ export class RemoveProjectMemberHandler {
         return fail('MEMBER_HAS_TASKS', 'Member has open tasks', {
           openTaskCount: count,
         });
-      let reassignedTaskCount = reassignTo
-        ? await this.tasks.reassignOpen(id, userId, reassignTo, this.clock.now())
-        : 0;
+      let reassignedTaskCount = 0;
+      if (reassignTo) {
+        const reassignedAt = this.clock.now();
+        reassignedTaskCount = await this.tasks.reassignOpen(
+          id,
+          userId,
+          reassignTo,
+          reassignedAt,
+        );
+        if (reassignedTaskCount > 0) {
+          await this.listViews.onOpenTasksReassigned({
+            projectId: id,
+            previousAssigneeId: userId,
+            newAssigneeId: reassignTo,
+            updatedAt: reassignedAt,
+          });
+        }
+      }
       // A retry after membership removal only needs to finish task cleanup.
       if (!isMember) return { reassignedTaskCount };
       project.members = project.members.filter(
         (member) => member.userId !== userId,
       );
       await saveProject(this.projects, this.clock, project);
+      await this.listViews.onProjectParticipantsChanged(project);
       // Catch assignments between the first pass and membership removal.
       // An assignment landing after this sweep remains an accepted race (contract h).
       if (reassignTo) {
-        reassignedTaskCount += await this.tasks.reassignOpen(
+        const sweepAt = this.clock.now();
+        const sweepCount = await this.tasks.reassignOpen(
           id,
           userId,
           reassignTo,
-          this.clock.now(),
+          sweepAt,
         );
+        if (sweepCount > 0) {
+          reassignedTaskCount += sweepCount;
+          await this.listViews.onOpenTasksReassigned({
+            projectId: id,
+            previousAssigneeId: userId,
+            newAssigneeId: reassignTo,
+            updatedAt: sweepAt,
+          });
+        }
       }
       return { reassignedTaskCount };
     });

@@ -123,6 +123,8 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await connection.collection(OUTBOX_COLLECTION).deleteMany({});
+  await connection.collection('project_list_view').deleteMany({});
+  await connection.collection('task_list_view').deleteMany({});
   await connection.collection('tasks').deleteMany({});
   await connection.collection('task_counters').deleteMany({});
   await connection.collection('projects').deleteMany({});

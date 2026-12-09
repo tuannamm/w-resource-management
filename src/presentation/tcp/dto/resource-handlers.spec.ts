@@ -71,7 +71,6 @@ function setup() {
   const projects: ProjectRepository = {
     find: jest.fn(async () => structuredClone(project)),
     findByIdempotency: jest.fn(),
-    list: jest.fn(),
     create: jest.fn(),
     save: jest.fn(async () => true),
     nextApprovalRevision: async () => 1,
@@ -81,7 +80,6 @@ function setup() {
   const tasks: TaskRepository = {
     find: jest.fn(async () => structuredClone(task)),
     findByIdempotency: jest.fn(),
-    list: jest.fn(),
     create: jest.fn(),
     save: jest.fn(async () => true),
     nextNumber: jest.fn(async () => 1),
@@ -95,7 +93,9 @@ describe('real DTOs passed to resource handlers', () => {
   it('preserves omitted task fields when only title is patched', async () => {
     const { projects, tasks, task } = setup();
     const input = parse(TaskPatchDto, { title: 'New title' });
-    const result = await new UpdateTaskHandler(projects, tasks, clock).execute(
+    const result = await new UpdateTaskHandler(projects, tasks, clock, {
+      run: (fn) => fn(),
+    }).execute(
       new UpdateTaskCommand(actor, task.id, input),
     );
     const expected = {
@@ -136,7 +136,9 @@ describe('real DTOs passed to resource handlers', () => {
 
   it('creates documents without undefined keys when optional DTO fields are omitted', async () => {
     const { projects, tasks, project } = setup();
-    await new CreateProjectHandler(projects, clock, ids).execute(
+    await new CreateProjectHandler(projects, clock, ids, {
+      run: (fn) => fn(),
+    }).execute(
       new CreateProjectCommand(
         actor,
         parse(ProjectCreateDto, {

@@ -37,6 +37,7 @@ export function makeHandlers(
   const uow: TransactionRunner = options?.uow ?? { run: (fn) => fn() };
   const userLabels: UserLabelReaderPort = options?.userLabels ?? {
     readLabel: async () => null,
+    readLabelSnapshot: async () => ({ label: null, profileVersion: 0 }),
   };
   const events: TimesheetSubmittedPublisher = options?.events ?? {
     publish: () => undefined,

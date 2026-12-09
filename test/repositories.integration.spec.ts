@@ -1,19 +1,32 @@
 import { assertIndexedList } from '@lib-infrastructure/database';
-import {
-  PaginationError,
-  defineListSpec,
-} from '@lib-infrastructure/pagination';
+import { PaginationError } from '@lib-infrastructure/pagination';
 import { createConnection, type Connection } from 'mongoose';
 import 'reflect-metadata';
+import {
+  buildProjectListViewRecord,
+  buildTaskListViewRecord,
+} from '../src/application/read-models/list-view.mappers';
 import { projectListSpec, taskListSpec } from '../src/bootstrap/list-specs';
 import type { Project } from '../src/domain/project/project';
 import type { Task } from '../src/domain/task/task';
+import {
+  MongoProjectListViewRepository,
+  MongoTaskListViewRepository,
+} from '../src/infrastructure/persistence/mongoose/list-views/list-view.repositories';
+import {
+  PROJECT_LIST_VIEW_COLLECTION,
+  TASK_LIST_VIEW_COLLECTION,
+  toProjectListViewDocument,
+  toTaskListViewDocument,
+} from '../src/infrastructure/persistence/mongoose/list-views/list-view.schemas';
 import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
 
 let connection: Connection;
 let projects: MongoProjectRepository;
 let tasks: MongoTaskRepository;
+let projectViews: MongoProjectListViewRepository;
+let taskViews: MongoTaskListViewRepository;
 const now = '2026-11-30T00:00:00.000Z';
 const project = (
   id: string,
@@ -61,7 +74,14 @@ beforeAll(async () => {
   ).asPromise();
   projects = new MongoProjectRepository(connection);
   tasks = new MongoTaskRepository(connection);
-  await Promise.all([projects.ensureIndexes(), tasks.ensureIndexes()]);
+  projectViews = new MongoProjectListViewRepository(connection);
+  taskViews = new MongoTaskListViewRepository(connection);
+  await Promise.all([
+    projects.ensureIndexes(),
+    tasks.ensureIndexes(),
+    projectViews.ensureIndexes(),
+    taskViews.ensureIndexes(),
+  ]);
 });
 afterAll(async () => {
   await connection.dropDatabase();
@@ -156,9 +176,9 @@ test('reassigns only open tasks and increments version', async () => {
   expect(await tasks.reassignOpen('project', 'member', 'manager', now)).toBe(0);
 });
 
-test('projects list passes assertIndexedList across all shapes/sorts, handles 100-char UTF-8 names, and preserves $regex search', async () => {
+test('project_list_view passes assertIndexedList across all shapes/sorts, handles 100-char UTF-8 names, and preserves $regex search', async () => {
   const baseMs = Date.parse('2026-01-01T00:00:00.000Z');
-  // Interleave manager/member roles across BOTH active and archived statuses with realistic selectivity and deliberate sort ties (SF6)
+  const docs: Record<string, unknown>[] = [];
   for (let i = 0; i < 240; i++) {
     const p = project(
       `proj-${String(i).padStart(3, '0')}`,
@@ -176,16 +196,14 @@ test('projects list passes assertIndexedList across all shapes/sorts, handles 10
         ? [{ userId: 'user-a', addedBy: 'creator', addedAt: now }]
         : [];
     p.createdAt = new Date(baseMs + Math.floor(i / 3) * 1000).toISOString();
-    await projects.create(p);
+    docs.push(toProjectListViewDocument(buildProjectListViewRecord(p, null)));
   }
+  await connection.db!.collection(PROJECT_LIST_VIEW_COLLECTION).insertMany(docs as any[]);
 
-  await assertIndexedList(projects.getModel(), projectListSpec, {
-    baseScope: { deletedAt: null },
+  await assertIndexedList(projectViews.getModel(), projectListSpec, {
     sampleFilters: {
       status: 'active',
-      participantId: () => ({
-        $or: [{ managerId: 'user-a' }, { 'members.userId': 'user-a' }],
-      }),
+      participantIds: 'user-a',
     },
     limit: 4,
   });
@@ -197,13 +215,15 @@ test('projects list passes assertIndexedList across all shapes/sorts, handles 10
   pEmoji.name = longEmoji;
   const pVi = project('00000000-0000-4000-8000-000000000e02', 'VIET01');
   pVi.name = longVi;
-  await projects.create(pEmoji);
-  await projects.create(pVi);
+  await connection.db!.collection(PROJECT_LIST_VIEW_COLLECTION).insertMany([
+    toProjectListViewDocument(buildProjectListViewRecord(pEmoji, null)),
+    toProjectListViewDocument(buildProjectListViewRecord(pVi, null)),
+  ] as any[]);
 
   const emojiAndViSeen: string[] = [];
   let nameCursor: string | undefined;
   while (true) {
-    const page = await projects.list({
+    const page = await projectViews.list({
       sort: 'name',
       order: 'asc',
       limit: 15,
@@ -220,7 +240,7 @@ test('projects list passes assertIndexedList across all shapes/sorts, handles 10
   expect(emojiAndViSeen.sort()).toEqual([longEmoji, longVi].sort());
 
   // Existing $regex search behavior remains unchanged (D7)
-  const searched = await projects.list({ search: 'đánh giá', limit: 50 });
+  const searched = await projectViews.list({ search: 'đánh giá', limit: 50 });
   expect(searched.items).toHaveLength(48);
   expect(searched.pageInfo).toMatchObject({
     limit: 50,
@@ -231,11 +251,11 @@ test('projects list passes assertIndexedList across all shapes/sorts, handles 10
   });
 
   // Cursor traversal works across pages
-  const p1 = await projects.list({ sort: 'key', order: 'asc', limit: 5 });
+  const p1 = await projectViews.list({ sort: 'key', order: 'asc', limit: 5 });
   expect(p1.items).toHaveLength(5);
   expect(p1.pageInfo.hasNext).toBe(true);
   expect(p1.pageInfo.nextCursor).toBeTruthy();
-  const p2 = await projects.list({
+  const p2 = await projectViews.list({
     sort: 'key',
     order: 'asc',
     limit: 5,
@@ -246,117 +266,117 @@ test('projects list passes assertIndexedList across all shapes/sorts, handles 10
   expect(p2.items[0].key > p1.items[4].key).toBe(true);
 });
 
-test('tasks list passes assertIndexedList including real /me/tasks scope with historical out-of-scope tasks (SF3) and >32-project membership (R2)', async () => {
+test('task_list_view passes assertIndexedList across all shapes/sorts, excludes non-participant historical tasks, and handles >32 projects', async () => {
   const baseMs = Date.parse('2026-02-01T00:00:00.000Z');
-  // Seed 90 in-scope tasks across proj-1 and proj-2 covering todo, in_progress, and done
+  const proj1 = project('proj-1', 'PRJ1');
+  proj1.managerId = 'pm';
+  proj1.members = [
+    { userId: 'user-a', addedBy: 'pm', addedAt: now },
+    { userId: 'user-b', addedBy: 'pm', addedAt: now },
+  ];
+  const proj2 = project('proj-2', 'PRJ2');
+  proj2.managerId = 'pm';
+  proj2.members = [
+    { userId: 'user-a', addedBy: 'pm', addedAt: now },
+    { userId: 'user-b', addedBy: 'pm', addedAt: now },
+  ];
+  const oldProj = project('old-removed-proj', 'OLD');
+  oldProj.managerId = 'pm';
+
+  const viewDocs: Record<string, unknown>[] = [];
   const statuses: Task['status'][] = ['todo', 'in_progress', 'done'];
-  for (let i = 1; i <= 90; i++) {
+  const priorities: Task['priority'][] = ['low', 'medium', 'high', 'urgent'];
+  for (let i = 1; i <= 120; i++) {
     const num = 100 + i;
     const t = task(`task-${String(i).padStart(3, '0')}`, num);
-    t.projectId = i % 2 === 0 ? 'proj-1' : 'proj-2';
+    const owner = i % 2 === 0 ? proj1 : proj2;
+    t.projectId = owner.id;
     t.status = statuses[Math.floor((i - 1) / 2) % 3];
+    t.priority = priorities[Math.floor((i - 1) / 2) % 4];
     t.assigneeId = i % 4 === 0 ? 'user-b' : 'user-a';
     t.createdAt = new Date(baseMs + Math.floor(i / 2) * 1000).toISOString();
-    await tasks.create(t);
+    t.updatedAt = t.createdAt;
+    viewDocs.push(toTaskListViewDocument(buildTaskListViewRecord(t, owner, null)));
   }
-  // Seed 80 historical done tasks assigned to user-a in a removed project at BOTH ends of number and createdAt (SF3)
+
   for (let i = 1; i <= 80; i++) {
     const isBefore = i <= 40;
     const num = isBefore ? i : 200 + i;
     const historical = task(`hist-${String(i).padStart(3, '0')}`, num);
-    historical.projectId = 'old-removed-proj';
+    historical.projectId = oldProj.id;
     historical.status = 'done';
     historical.assigneeId = 'user-a';
     historical.createdAt = new Date(
       isBefore ? baseMs - 10_000_000 + i * 1000 : baseMs + 10_000_000 + i * 1000,
     ).toISOString();
-    await tasks.create(historical);
+    historical.updatedAt = historical.createdAt;
+    viewDocs.push(
+      toTaskListViewDocument(buildTaskListViewRecord(historical, oldProj, null)),
+    );
   }
 
-  // R2: seed a caller belonging to 40 projects (>32) to verify /me/tasks large-membership path never falls back to SORT
   const fortyProjects = Array.from(
     { length: 40 },
     (_, i) => `many-proj-${String(i + 1).padStart(2, '0')}`,
   );
   for (let i = 0; i < fortyProjects.length; i++) {
+    const manyProj = project(fortyProjects[i], `MP${String(i + 1).padStart(2, '0')}`);
+    manyProj.managerId = 'user-many';
     for (let j = 0; j < 2; j++) {
       const idx = i * 2 + j + 1;
       const t = task(`many-task-${String(idx).padStart(3, '0')}`, idx);
-      t.projectId = fortyProjects[i];
+      t.projectId = manyProj.id;
       t.status = j === 0 ? 'todo' : 'in_progress';
       t.assigneeId = 'user-many';
       t.createdAt = new Date(baseMs + idx * 1000).toISOString();
-      await tasks.create(t);
+      t.updatedAt = t.createdAt;
+      viewDocs.push(
+        toTaskListViewDocument(buildTaskListViewRecord(t, manyProj, null)),
+      );
     }
   }
+  await connection.db!.collection(TASK_LIST_VIEW_COLLECTION).insertMany(viewDocs as any[]);
 
-  // Test all declared taskListSpec shapes (single-project, assignee-only, and <=32-project /me/tasks $or)
-  await assertIndexedList(tasks.getModel(), taskListSpec, {
-    baseScope: { deletedAt: null },
+  const taskIndexes = await taskViews.getModel().collection.indexes();
+  const indexKeys = taskIndexes.map((idx) => Object.keys(idx.key ?? {}));
+  expect(indexKeys).toContainEqual(['assigneeId']);
+  expect(indexKeys).not.toContainEqual(['participantIds', 'number', '_id']);
+  expect(indexKeys).not.toContainEqual(['participantIds', 'createdAt', '_id']);
+  expect(indexKeys).not.toContainEqual([
+    'participantIds',
+    'status',
+    'number',
+    '_id',
+  ]);
+  expect(indexKeys).not.toContainEqual([
+    'participantIds',
+    'status',
+    'createdAt',
+    '_id',
+  ]);
+
+  await assertIndexedList(taskViews.getModel(), taskListSpec, {
     sampleFilters: {
-      projectId: (shape: readonly string[]) =>
-        shape.includes('assigneeId')
-          ? { $or: [{ projectId: 'proj-1' }, { projectId: 'proj-2' }] }
-          : { projectId: 'proj-1' },
-      status: (shape: readonly string[]) =>
-        shape.includes('assigneeId') && shape.includes('projectId')
-          ? { status: 'done' }
-          : { status: 'todo' },
+      projectId: 'proj-1',
+      participantIds: 'user-a',
+      status: 'todo',
       assigneeId: 'user-a',
+      priority: 'medium',
     },
     limit: 4,
-    orKeyAllowance: 6,
   });
 
-  // R2: assertIndexedList on real >32-project /me/tasks query (projectId: {$in} backed by {assigneeId, [status,] field, _id})
-  const largeMeTasksSpec = defineListSpec({
-    name: 'tasks',
-    sortable: taskListSpec.sortable,
-    defaultSort: taskListSpec.defaultSort,
-    limit: taskListSpec.limit,
-    filters: ['assigneeId', 'status'],
-    indexedShapes: [['assigneeId'], ['assigneeId', 'status']],
-  });
-  await assertIndexedList(tasks.getModel(), largeMeTasksSpec, {
-    baseScope: { deletedAt: null, projectId: { $in: fortyProjects } },
-    sampleFilters: { assigneeId: 'user-many', status: 'todo' },
-    limit: 4,
-  });
-
-  // R2: verify assertIndexedList catches >32-project $or (>64 branches / nested $or regression)
-  const thirtyThreeOrSpec = defineListSpec({
-    name: 'tasks',
-    sortable: taskListSpec.sortable,
-    defaultSort: taskListSpec.defaultSort,
-    limit: taskListSpec.limit,
-    filters: ['assigneeId', 'projectId'],
-    indexedShapes: [['assigneeId', 'projectId']],
-  });
-  await expect(
-    assertIndexedList(tasks.getModel(), thirtyThreeOrSpec, {
-      baseScope: { deletedAt: null },
-      sampleFilters: {
-        assigneeId: 'user-many',
-        projectId: () => ({
-          $or: fortyProjects.slice(0, 33).map((projectId) => ({ projectId })),
-        }),
-      },
-      limit: 4,
-      orKeyAllowance: 100,
-    }),
-  ).rejects.toThrow(/nested \$or detected/);
-
-  // R2: traverse cursor pages for >32-project user via MongoTaskRepository.list
-  const manyPage1 = await tasks.list({
-    scope: { projectIds: fortyProjects, assigneeId: 'user-many' },
+  // >32 projects /me/tasks uses direct { assigneeId, participantIds } index without $or or $in
+  const manyPage1 = await taskViews.list({
+    scope: { assigneeId: 'user-many', participantId: 'user-many' },
     sort: 'number',
     order: 'desc',
     limit: 5,
   });
   expect(manyPage1.items).toHaveLength(5);
   expect(manyPage1.pageInfo.hasNext).toBe(true);
-  const manyPage2 = await tasks.list({
-    scope: { projectIds: fortyProjects, assigneeId: 'user-many' },
+  const manyPage2 = await taskViews.list({
+    scope: { assigneeId: 'user-many', participantId: 'user-many' },
     sort: 'number',
     order: 'desc',
     limit: 5,
@@ -365,28 +385,27 @@ test('tasks list passes assertIndexedList including real /me/tasks scope with hi
   expect(manyPage2.items).toHaveLength(5);
   expect(manyPage2.items[0].id).not.toBe(manyPage1.items[4].id);
 
-  const page1 = await tasks.list({
+  const page1 = await taskViews.list({
     scope: { projectId: 'proj-1' },
     sort: 'number',
     order: 'desc',
     limit: 4,
   });
-  expect(page1.items.map((t) => t.number)).toEqual([190, 188, 186, 184]);
+  expect(page1.items.map((t) => t.number)).toEqual([220, 218, 216, 214]);
   expect(page1.pageInfo.hasNext).toBe(true);
   expect(page1.pageInfo.hasPrev).toBe(false);
-  const page2 = await tasks.list({
+  const page2 = await taskViews.list({
     scope: { projectId: 'proj-1' },
     sort: 'number',
     order: 'desc',
     limit: 4,
     cursor: page1.pageInfo.nextCursor!,
   });
-  expect(page2.items.map((t) => t.number)).toEqual([182, 180, 178, 176]);
+  expect(page2.items.map((t) => t.number)).toEqual([212, 210, 208, 206]);
   expect(page2.pageInfo.hasPrev).toBe(true);
 
-  // Verify /me/tasks excludes historical project and enforces assigneeId in baseScope (colleague anchor falls back to page 1)
-  const myTasks = await tasks.list({
-    scope: { projectIds: ['proj-1', 'proj-2'], assigneeId: 'user-a' },
+  const myTasks = await taskViews.list({
+    scope: { assigneeId: 'user-a', participantId: 'user-a' },
     sort: 'number',
     order: 'desc',
     limit: 5,
@@ -398,7 +417,6 @@ test('tasks list passes assertIndexedList including real /me/tasks scope with hi
   ).toBe(true);
   expect(myTasks.pageInfo.hasPrev).toBe(false);
 
-  // R1: cursor replay across projects, across /me/tasks <-> /projects/:id/tasks, and across /projects -> tasks must reject with CURSOR_MISMATCH
   const expectCursorMismatch = async (promise: Promise<unknown>) => {
     try {
       await promise;
@@ -410,9 +428,8 @@ test('tasks list passes assertIndexedList including real /me/tasks scope with hi
   };
   const proj1Cursor = page1.pageInfo.nextCursor!;
   const myTasksCursor = myTasks.pageInfo.nextCursor!;
-  // project A -> project B
   await expectCursorMismatch(
-    tasks.list({
+    taskViews.list({
       scope: { projectId: 'proj-2' },
       sort: 'number',
       order: 'desc',
@@ -420,19 +437,17 @@ test('tasks list passes assertIndexedList including real /me/tasks scope with hi
       cursor: proj1Cursor,
     }),
   );
-  // /projects/:id/tasks -> /me/tasks
   await expectCursorMismatch(
-    tasks.list({
-      scope: { projectIds: ['proj-1', 'proj-2'], assigneeId: 'user-a' },
+    taskViews.list({
+      scope: { assigneeId: 'user-a', participantId: 'user-a' },
       sort: 'number',
       order: 'desc',
       limit: 4,
       cursor: proj1Cursor,
     }),
   );
-  // /me/tasks -> /projects/:id/tasks
   await expectCursorMismatch(
-    tasks.list({
+    taskViews.list({
       scope: { projectId: 'proj-1' },
       sort: 'number',
       order: 'desc',
@@ -440,17 +455,18 @@ test('tasks list passes assertIndexedList including real /me/tasks scope with hi
       cursor: myTasksCursor,
     }),
   );
-  // /projects (sort=createdAt) -> /projects/:id/tasks & /me/tasks (sort=createdAt)
-  await projects.create(project('r1-p-1', 'R1P1'));
-  await projects.create(project('r1-p-2', 'R1P2'));
-  const projectPage = await projects.list({
+  await connection.db!.collection(PROJECT_LIST_VIEW_COLLECTION).insertMany([
+    toProjectListViewDocument(buildProjectListViewRecord(project('r1-p-1', 'R1P1'), null)),
+    toProjectListViewDocument(buildProjectListViewRecord(project('r1-p-2', 'R1P2'), null)),
+  ] as any[]);
+  const projectPage = await projectViews.list({
     sort: 'createdAt',
     order: 'desc',
     limit: 1,
   });
   const projectCursor = projectPage.pageInfo.nextCursor!;
   await expectCursorMismatch(
-    tasks.list({
+    taskViews.list({
       scope: { projectId: 'proj-1' },
       sort: 'createdAt',
       order: 'desc',
@@ -459,8 +475,8 @@ test('tasks list passes assertIndexedList including real /me/tasks scope with hi
     }),
   );
   await expectCursorMismatch(
-    tasks.list({
-      scope: { projectIds: ['proj-1', 'proj-2'], assigneeId: 'user-a' },
+    taskViews.list({
+      scope: { assigneeId: 'user-a', participantId: 'user-a' },
       sort: 'createdAt',
       order: 'desc',
       limit: 1,

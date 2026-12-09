@@ -115,6 +115,8 @@ describe('F1 regression: concurrent task review request vs setManager race (real
 
   async function seed() {
     await connection.collection(OUTBOX_COLLECTION).deleteMany({});
+    await connection.collection('project_list_view').deleteMany({});
+    await connection.collection('task_list_view').deleteMany({});
     await connection.collection('tasks').deleteMany({});
     await connection.collection('projects').deleteMany({});
     const projectId = randomUUID();
@@ -183,7 +185,6 @@ describe('F1 regression: concurrent task review request vs setManager race (real
         return result;
       },
       findByIdempotency: (actorId, key) => repo.findByIdempotency(actorId, key),
-      list: (filter) => repo.list(filter),
       create: (project) => repo.create(project),
       save: (project, expectedVersion) => repo.save(project, expectedVersion),
       nextApprovalRevision: (id) => repo.nextApprovalRevision(id),

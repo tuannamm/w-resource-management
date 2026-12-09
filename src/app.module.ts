@@ -20,6 +20,10 @@ import { RabbitMQModule, RabbitMQService } from '@lib-infrastructure/rabbitmq';
 import { ServiceDiscoveryModule } from '@org/service-discovery-client';
 import { ApplyApprovalDecisionHandler } from './application/commands/apply-approval-decision.handler';
 import type {
+  ListViewProjector,
+  TaskListViewReader,
+} from './application/ports/list-views.ports';
+import type {
   Clock as ResourceClock,
   ProjectRepository,
   TaskRepository,
@@ -27,11 +31,15 @@ import type {
 import {
   Clock as TimeTrackingClock,
   TimeTrackingRepository,
+  UserLabelReaderPort,
 } from './application/time-tracking/ports';
 import {
+  LIST_VIEW_PROJECTOR,
+  PROJECT_LIST_VIEW_READER,
   PROJECT_REPOSITORY,
   RESOURCE_CLOCK,
   RESOURCE_IDS,
+  TASK_LIST_VIEW_READER,
   TASK_REPOSITORY,
 } from './bootstrap/tokens';
 import {
@@ -43,12 +51,20 @@ import {
   RESOURCE_INTEGRATION_EVENTS,
   TaskCompletedEvent,
 } from './infrastructure/events';
+import {
+  MongoProjectListViewRepository,
+  MongoTaskListViewRepository,
+} from './infrastructure/persistence/mongoose/list-views/list-view.repositories';
+import { ListViewsRebuilder } from './infrastructure/persistence/mongoose/list-views/list-views.rebuilder';
+import { MongoListViewProjector } from './infrastructure/persistence/mongoose/list-views/mongo-list-view.projector';
+import { RebuildListViewsMigration } from './infrastructure/persistence/mongoose/migrations/rebuild-list-views.migration';
+import { ResetLegacyPendingApprovalsMigration } from './infrastructure/persistence/mongoose/migrations/reset-legacy-pending-approvals.migration';
 import { MongoProjectRepository } from './infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from './infrastructure/persistence/mongoose/task.repository';
-import { ResetLegacyPendingApprovalsMigration } from './infrastructure/persistence/mongoose/migrations/reset-legacy-pending-approvals.migration';
 import { ListProjectActivitiesHandler } from './presentation/cqrs/project-activities';
 import { ResourceCqrsHandlers } from './presentation/cqrs/resource.handlers';
 import { ApprovalEventsController } from './presentation/events/approval-events.controller';
+import { UserEventsController } from './presentation/events/user-events.controller';
 import { ResourceGatewayRpcModule } from './presentation/tcp/gateway-rpc.module';
 import { MemberController } from './presentation/tcp/member.controller';
 import { ProjectController } from './presentation/tcp/project.controller';
@@ -73,6 +89,7 @@ const DEFAULT_ENV = {
   RABBITMQ_EXCHANGE: 'pm.events',
   USERS_COLLECTION: 'users',
   USERS_ID_FIELD: 'keycloakUserId',
+  APPROVAL_COLLECTION: 'approval_requests',
 } as const;
 
 @Module({})
@@ -146,6 +163,7 @@ export class AppModule {
         TaskController,
         MemberController,
         ApprovalEventsController,
+        UserEventsController,
       ],
       providers: [
         DiscoveredActivityLogClient,
@@ -180,6 +198,42 @@ export class AppModule {
           },
         },
         {
+          provide: PROJECT_LIST_VIEW_READER,
+          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          useFactory: async (
+            connection: DatabaseConnection,
+            uow: UnitOfWork,
+          ) => {
+            const repository = new MongoProjectListViewRepository(
+              connection,
+              uow,
+            );
+            await repository.ensureIndexes();
+            return repository;
+          },
+        },
+        {
+          provide: TASK_LIST_VIEW_READER,
+          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          useFactory: async (
+            connection: DatabaseConnection,
+            uow: UnitOfWork,
+          ) => {
+            const repository = new MongoTaskListViewRepository(connection, uow);
+            await repository.ensureIndexes();
+            return repository;
+          },
+        },
+        {
+          provide: LIST_VIEW_PROJECTOR,
+          inject: [getDatabaseConnectionToken(), UnitOfWork, UserLabelReaderPort],
+          useFactory: (
+            connection: DatabaseConnection,
+            uow: UnitOfWork,
+            userLabels: UserLabelReaderPort,
+          ) => new MongoListViewProjector(connection, uow, userLabels),
+        },
+        {
           provide: RESOURCE_CLOCK,
           useValue: { now: () => new Date().toISOString() },
         },
@@ -193,6 +247,8 @@ export class AppModule {
             EventBus,
             TimeTrackingRepository,
             TimeTrackingClock,
+            LIST_VIEW_PROJECTOR,
+            TASK_LIST_VIEW_READER,
           ],
           useFactory: (
             projects: ProjectRepository,
@@ -201,6 +257,8 @@ export class AppModule {
             eventBus: EventBus,
             timeTracking: TimeTrackingRepository,
             timeTrackingClock: TimeTrackingClock,
+            listViews: ListViewProjector,
+            taskViews: TaskListViewReader,
           ) =>
             new ApplyApprovalDecisionHandler(
               projects,
@@ -212,6 +270,8 @@ export class AppModule {
               },
               timeTracking,
               timeTrackingClock,
+              listViews,
+              taskViews,
             ),
         },
         {
@@ -219,6 +279,44 @@ export class AppModule {
           inject: [getDatabaseConnectionToken(), UnitOfWork],
           useFactory: (connection: DatabaseConnection, uow: UnitOfWork) =>
             new ResetLegacyPendingApprovalsMigration(connection, uow),
+        },
+        {
+          provide: ListViewsRebuilder,
+          inject: [getDatabaseConnectionToken(), ConfigService],
+          useFactory: (
+            connection: DatabaseConnection,
+            config: ConfigService,
+          ) =>
+            new ListViewsRebuilder(connection, {
+              usersCollection:
+                config.get<string>('USERS_COLLECTION')?.trim() ||
+                DEFAULT_ENV.USERS_COLLECTION,
+              usersIdField:
+                config.get<string>('USERS_ID_FIELD')?.trim() ||
+                DEFAULT_ENV.USERS_ID_FIELD,
+              approvalCollection:
+                config.get<string>('APPROVAL_COLLECTION')?.trim() ||
+                DEFAULT_ENV.APPROVAL_COLLECTION,
+            }),
+        },
+        {
+          provide: RebuildListViewsMigration,
+          inject: [
+            getDatabaseConnectionToken(),
+            ListViewsRebuilder,
+            ResetLegacyPendingApprovalsMigration,
+          ],
+          useFactory: (
+            connection: DatabaseConnection,
+            rebuilder: ListViewsRebuilder,
+            legacyMigration: ResetLegacyPendingApprovalsMigration,
+          ) =>
+            new RebuildListViewsMigration(
+              connection,
+              rebuilder,
+              undefined,
+              legacyMigration,
+            ),
         },
         ...ResourceCqrsHandlers,
       ],

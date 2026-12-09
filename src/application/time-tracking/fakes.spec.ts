@@ -169,8 +169,15 @@ export class FakeIds extends IdGenerator {
 }
 export class FakeUserLabels extends UserLabelReaderPort {
   labels = new Map<string, string>();
+  versions = new Map<string, number>();
   async readLabel(userId: string) {
     return this.labels.get(userId) ?? null;
+  }
+  async readLabelSnapshot(userId: string) {
+    return {
+      label: this.labels.get(userId) ?? null,
+      profileVersion: this.versions.get(userId) ?? 0,
+    };
   }
 }
 it('fake clock supplies a stable local date', () =>

@@ -51,6 +51,11 @@ import {
   UpdateTaskCommand,
 } from '../../application/commands/task.commands';
 import type {
+  ListViewProjector,
+  ProjectListViewReader,
+  TaskListViewReader,
+} from '../../application/ports/list-views.ports';
+import type {
   Clock,
   IdGenerator,
   ProjectRepository,
@@ -77,15 +82,20 @@ import {
   ListTasksQuery,
 } from '../../application/queries/task.queries';
 import {
+  LIST_VIEW_PROJECTOR,
+  PROJECT_LIST_VIEW_READER,
   PROJECT_REPOSITORY,
   RESOURCE_CLOCK,
   RESOURCE_IDS,
+  TASK_LIST_VIEW_READER,
   TASK_REPOSITORY,
 } from '../../bootstrap/tokens';
 @QueryHandler(ListProjectsQuery)
 export class NestListProjectsHandler extends ListProjectsHandler {
-  constructor(@Inject(PROJECT_REPOSITORY) projects: ProjectRepository) {
-    super(projects);
+  constructor(
+    @Inject(PROJECT_LIST_VIEW_READER) projectViews: ProjectListViewReader,
+  ) {
+    super(projectViews);
   }
 }
 @QueryHandler(GetProjectQuery)
@@ -100,8 +110,10 @@ export class NestCreateProjectHandler extends CreateProjectHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
     @Inject(RESOURCE_IDS) ids: IdGenerator,
+    uow: UnitOfWork,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, clock, ids);
+    super(projects, clock, ids, uow, listViews);
   }
 }
 @CommandHandler(UpdateProjectCommand)
@@ -110,8 +122,9 @@ export class NestUpdateProjectHandler extends UpdateProjectHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, clock, uow);
+    super(projects, clock, uow, listViews);
   }
 }
 @CommandHandler(ArchiveProjectCommand)
@@ -120,8 +133,9 @@ export class NestArchiveProjectHandler extends ArchiveProjectHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, clock, uow);
+    super(projects, clock, uow, listViews);
   }
 }
 @CommandHandler(RestoreProjectCommand)
@@ -130,8 +144,9 @@ export class NestRestoreProjectHandler extends RestoreProjectHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, clock, uow);
+    super(projects, clock, uow, listViews);
   }
 }
 @CommandHandler(DeleteProjectCommand)
@@ -140,8 +155,9 @@ export class NestDeleteProjectHandler extends DeleteProjectHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, clock, uow);
+    super(projects, clock, uow, listViews);
   }
 }
 @CommandHandler(SetProjectManagerCommand)
@@ -152,19 +168,26 @@ export class NestSetProjectManagerHandler extends SetProjectManagerHandler {
     uow: UnitOfWork,
     eventBus: EventBus,
     commandBus: CommandBus,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, clock, uow, {
-      publish: async (data, scopeRevision) => {
-        await eventBus.publish(new ProjectManagerChangedEvent(data));
-        commandBus.send(
-          new ReassignApproversCommand({
-            scope: { projectId: data.projectId, label: data.projectName },
-            scopeRevision,
-            approvers: [data.managerId],
-          }),
-        );
+    super(
+      projects,
+      clock,
+      uow,
+      {
+        publish: async (data, scopeRevision) => {
+          await eventBus.publish(new ProjectManagerChangedEvent(data));
+          commandBus.send(
+            new ReassignApproversCommand({
+              scope: { projectId: data.projectId, label: data.projectName },
+              scopeRevision,
+              approvers: [data.managerId],
+            }),
+          );
+        },
       },
-    });
+      listViews,
+    );
   }
 }
 @QueryHandler(ListMembersQuery)
@@ -180,12 +203,19 @@ export class NestAddProjectMemberHandler extends AddProjectMemberHandler {
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
     eventBus: EventBus,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, clock, uow, {
-      publish: async (data) => {
-        await eventBus.publish(new ProjectMemberAddedEvent(data));
+    super(
+      projects,
+      clock,
+      uow,
+      {
+        publish: async (data) => {
+          await eventBus.publish(new ProjectMemberAddedEvent(data));
+        },
       },
-    });
+      listViews,
+    );
   }
 }
 @CommandHandler(RemoveProjectMemberCommand)
@@ -195,26 +225,24 @@ export class NestRemoveProjectMemberHandler extends RemoveProjectMemberHandler {
     @Inject(TASK_REPOSITORY) tasks: TaskRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, tasks, clock, uow);
+    super(projects, tasks, clock, uow, listViews);
   }
 }
 @QueryHandler(ListTasksQuery)
 export class NestListTasksHandler extends ListTasksHandler {
   constructor(
-    @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
-    @Inject(TASK_REPOSITORY) tasks: TaskRepository,
+    @Inject(PROJECT_LIST_VIEW_READER) projectViews: ProjectListViewReader,
+    @Inject(TASK_LIST_VIEW_READER) taskViews: TaskListViewReader,
   ) {
-    super(projects, tasks);
+    super(projectViews, taskViews);
   }
 }
 @QueryHandler(ListMyTasksQuery)
 export class NestListMyTasksHandler extends ListMyTasksHandler {
-  constructor(
-    @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
-    @Inject(TASK_REPOSITORY) tasks: TaskRepository,
-  ) {
-    super(projects, tasks);
+  constructor(@Inject(TASK_LIST_VIEW_READER) taskViews: TaskListViewReader) {
+    super(taskViews);
   }
 }
 @QueryHandler(GetTaskQuery)
@@ -235,12 +263,21 @@ export class NestCreateTaskHandler extends CreateTaskHandler {
     @Inject(RESOURCE_IDS) ids: IdGenerator,
     uow: UnitOfWork,
     eventBus: EventBus,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, tasks, clock, ids, uow, {
-      publish: async (data) => {
-        await eventBus.publish(new TaskAssignedEvent(data));
+    super(
+      projects,
+      tasks,
+      clock,
+      ids,
+      uow,
+      {
+        publish: async (data) => {
+          await eventBus.publish(new TaskAssignedEvent(data));
+        },
       },
-    });
+      listViews,
+    );
   }
 }
 @CommandHandler(UpdateTaskCommand)
@@ -249,8 +286,10 @@ export class NestUpdateTaskHandler extends UpdateTaskHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(TASK_REPOSITORY) tasks: TaskRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, tasks, clock);
+    super(projects, tasks, clock, uow, listViews);
   }
 }
 @CommandHandler(ChangeTaskStatusCommand)
@@ -262,20 +301,28 @@ export class NestChangeTaskStatusHandler extends ChangeTaskStatusHandler {
     uow: UnitOfWork,
     eventBus: EventBus,
     commandBus: CommandBus,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, tasks, clock, uow, {
-      publish: async (data, scopeRevision) => {
-        await eventBus.publish(new TaskReviewRequestedEvent(data));
-        commandBus.send(
-          new CreateApprovalRequestCommand({
-            subject: { type: 'task', id: data.taskId, label: data.taskTitle },
-            scope: { projectId: data.projectId, label: data.projectName },
-            scopeRevision,
-            approvers: [data.managerId],
-          }),
-        );
+    super(
+      projects,
+      tasks,
+      clock,
+      uow,
+      {
+        publish: async (data, scopeRevision) => {
+          await eventBus.publish(new TaskReviewRequestedEvent(data));
+          commandBus.send(
+            new CreateApprovalRequestCommand({
+              subject: { type: 'task', id: data.taskId, label: data.taskTitle },
+              scope: { projectId: data.projectId, label: data.projectName },
+              scopeRevision,
+              approvers: [data.managerId],
+            }),
+          );
+        },
       },
-    });
+      listViews,
+    );
   }
 }
 @CommandHandler(AssignTaskCommand)
@@ -286,12 +333,20 @@ export class NestAssignTaskHandler extends AssignTaskHandler {
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
     eventBus: EventBus,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, tasks, clock, uow, {
-      publish: async (data) => {
-        await eventBus.publish(new TaskAssignedEvent(data));
+    super(
+      projects,
+      tasks,
+      clock,
+      uow,
+      {
+        publish: async (data) => {
+          await eventBus.publish(new TaskAssignedEvent(data));
+        },
       },
-    });
+      listViews,
+    );
   }
 }
 @CommandHandler(DeleteTaskCommand)
@@ -300,8 +355,10 @@ export class NestDeleteTaskHandler extends DeleteTaskHandler {
     @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
     @Inject(TASK_REPOSITORY) tasks: TaskRepository,
     @Inject(RESOURCE_CLOCK) clock: Clock,
+    uow: UnitOfWork,
+    @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
   ) {
-    super(projects, tasks, clock);
+    super(projects, tasks, clock, uow, listViews);
   }
 }
 export const ResourceCqrsHandlers = [

@@ -1,11 +1,12 @@
 import type { Actor } from '../../domain/project/project-access';
 import type { TaskStatus } from '../../domain/task/task-status';
-import type { PageRequest, TaskFilter } from '../ports/resource.ports';
+import type { TaskListViewFilter } from '../ports/list-views.ports';
+import type { PageRequest } from '../ports/resource.ports';
 export class ListTasksQuery {
   constructor(
     readonly actor: Actor,
     readonly projectId: string,
-    readonly filter: Omit<TaskFilter, 'scope'>,
+    readonly filter: Omit<TaskListViewFilter, 'scope'>,
   ) {}
 }
 

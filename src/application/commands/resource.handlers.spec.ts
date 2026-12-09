@@ -39,11 +39,25 @@ import {
   UpdateTaskCommand,
 } from '../commands/task.commands';
 import type {
+  ListViewProjector,
+  ProjectListViewReader,
+  TaskListViewReader,
+} from '../ports/list-views.ports';
+import type {
   Clock,
   IdGenerator,
   ProjectRepository,
   TaskRepository,
 } from '../ports/resource.ports';
+import {
+  buildProjectListViewRecord,
+  buildTaskListViewRecord,
+  projectParticipantIds,
+} from '../read-models/list-view.mappers';
+import type {
+  ProjectListViewRecord,
+  TaskListViewRecord,
+} from '../read-models/list-views.types';
 import { ListMembersHandler } from '../queries/member-query.handlers';
 import {
   GetProjectHandler,
@@ -63,24 +77,144 @@ const clone = <T>(value: T): T => structuredClone(value);
 function setup() {
   const projects = new Map<string, Project>();
   const tasks = new Map<string, Task>();
-  const projectRepo: ProjectRepository = {
-    find: async (id) => {
-      const p = projects.get(id);
-      return p && !p.deletedAt ? clone(p) : null;
+  const projectViewsMap = new Map<string, ProjectListViewRecord>();
+  const taskViewsMap = new Map<string, TaskListViewRecord>();
+  const listViewProjector: ListViewProjector = {
+    onProjectCreated: async (project) => {
+      projectViewsMap.set(project.id, buildProjectListViewRecord(project, null));
     },
-    findByIdempotency: async (createdBy, key) =>
-      clone(
-        [...projects.values()].find(
-          (p) => p.createdBy === createdBy && p.idempotencyKey === key,
-        ) ?? null,
-      ),
-    list: async ({ limit = 10, cursor, participantId }) => {
-      const all = [...projects.values()].filter(
+    onProjectUpdated: async (project, previousName) => {
+      const existing = projectViewsMap.get(project.id);
+      if (!existing || project.version <= existing.sourceVersion) return;
+      existing.name = project.name;
+      existing.sourceVersion = project.version;
+      existing.lastActivityAt = project.updatedAt;
+      if (project.name !== previousName) {
+        for (const tv of taskViewsMap.values()) {
+          if (tv.projectId === project.id) tv.projectName = project.name;
+        }
+      }
+    },
+    onProjectStatusChanged: async (project) => {
+      const existing = projectViewsMap.get(project.id);
+      if (!existing || project.version <= existing.sourceVersion) return;
+      existing.status = project.status;
+      existing.sourceVersion = project.version;
+      existing.lastActivityAt = project.updatedAt;
+    },
+    onProjectDeleted: async (projectId) => {
+      projectViewsMap.delete(projectId);
+      for (const [id, tv] of taskViewsMap) {
+        if (tv.projectId === projectId) taskViewsMap.delete(id);
+      }
+    },
+    onProjectManagerChanged: async (project) => {
+      const existing = projectViewsMap.get(project.id);
+      if (!existing || project.version <= existing.sourceVersion) return;
+      const participants = projectParticipantIds(project);
+      existing.managerId = project.managerId;
+      existing.participantIds = participants;
+      existing.memberCount = project.members.length + 1;
+      existing.sourceVersion = project.version;
+      existing.lastActivityAt = project.updatedAt;
+      for (const tv of taskViewsMap.values()) {
+        if (tv.projectId === project.id) tv.participantIds = [...participants];
+      }
+    },
+    onProjectParticipantsChanged: async (project) => {
+      const existing = projectViewsMap.get(project.id);
+      if (!existing || project.version <= existing.sourceVersion) return;
+      const participants = projectParticipantIds(project);
+      existing.participantIds = participants;
+      existing.memberCount = project.members.length + 1;
+      existing.sourceVersion = project.version;
+      existing.lastActivityAt = project.updatedAt;
+      for (const tv of taskViewsMap.values()) {
+        if (tv.projectId === project.id) tv.participantIds = [...participants];
+      }
+    },
+    onTaskCreated: async (task, project) => {
+      taskViewsMap.set(
+        task.id,
+        buildTaskListViewRecord(task, project, null, null),
+      );
+      const pv = projectViewsMap.get(project.id);
+      if (pv) {
+        pv.taskCounts[task.status] += 1;
+        pv.lastActivityAt = task.updatedAt;
+      }
+    },
+    onTaskUpdated: async (task) => {
+      const tv = taskViewsMap.get(task.id);
+      if (!tv || task.version <= tv.sourceVersion) return;
+      tv.title = task.title;
+      tv.priority = task.priority;
+      tv.dueDate = task.dueDate ?? null;
+      tv.updatedAt = task.updatedAt;
+      tv.sourceVersion = task.version;
+    },
+    onTaskStatusChanged: async (task, previousStatus) => {
+      const tv = taskViewsMap.get(task.id);
+      if (!tv || task.version <= tv.sourceVersion) return;
+      tv.status = task.status;
+      tv.updatedAt = task.updatedAt;
+      tv.sourceVersion = task.version;
+      const pv = projectViewsMap.get(task.projectId);
+      if (pv) {
+        pv.taskCounts[previousStatus] = Math.max(
+          0,
+          pv.taskCounts[previousStatus] - 1,
+        );
+        pv.taskCounts[task.status] += 1;
+      }
+    },
+    onTaskAssigned: async (task) => {
+      const tv = taskViewsMap.get(task.id);
+      if (!tv || task.version <= tv.sourceVersion) return;
+      tv.assigneeId = task.assigneeId;
+      tv.updatedAt = task.updatedAt;
+      tv.sourceVersion = task.version;
+    },
+    onOpenTasksReassigned: async ({
+      projectId,
+      previousAssigneeId,
+      newAssigneeId,
+      updatedAt,
+    }) => {
+      for (const tv of taskViewsMap.values()) {
+        if (
+          tv.projectId === projectId &&
+          tv.assigneeId === previousAssigneeId &&
+          tv.status !== 'done'
+        ) {
+          tv.assigneeId = newAssigneeId;
+          tv.updatedAt = updatedAt;
+          tv.sourceVersion += 1;
+        }
+      }
+    },
+    onTaskDeleted: async (task) => {
+      if (taskViewsMap.delete(task.id)) {
+        const pv = projectViewsMap.get(task.projectId);
+        if (pv) {
+          pv.taskCounts[task.status] = Math.max(
+            0,
+            pv.taskCounts[task.status] - 1,
+          );
+        }
+      }
+    },
+    onTaskApprovalDecisionApplied: async () => undefined,
+    onApprovalRequestCreated: async () => undefined,
+    onUserProfileUpdated: async () => undefined,
+  };
+  const projectViews: ProjectListViewReader = {
+    findById: async (id) => clone(projectViewsMap.get(id) ?? null),
+    list: async ({ limit = 10, cursor, participantId, status }) => {
+      const all = [...projectViewsMap.values()].filter(
         (p) =>
-          !p.deletedAt &&
-          (!participantId ||
-            p.managerId === participantId ||
-            p.members.some((m) => m.userId === participantId)),
+          (!participantId || p.participantIds.includes(participantId)) &&
+          (!status || p.status === status),
       );
       const start = cursor ? Number(cursor.replace(/^offset:/, '')) : 0;
       const items = clone(all.slice(start, start + limit));
@@ -97,6 +231,53 @@ function setup() {
         },
       };
     },
+  };
+  const taskViews: TaskListViewReader = {
+    list: async ({ limit = 10, cursor, scope, status, assigneeId }) => {
+      const all = [...taskViewsMap.values()].filter((t) => {
+        if ('projectId' in scope) {
+          if (t.projectId !== scope.projectId) return false;
+          if (
+            scope.participantId &&
+            !t.participantIds.includes(scope.participantId)
+          ) {
+            return false;
+          }
+          if (assigneeId && t.assigneeId !== assigneeId) return false;
+        } else {
+          if (t.assigneeId !== scope.assigneeId) return false;
+          if (!t.participantIds.includes(scope.participantId)) return false;
+        }
+        if (status && t.status !== status) return false;
+        return true;
+      });
+      const start = cursor ? Number(cursor.replace(/^offset:/, '')) : 0;
+      const items = clone(all.slice(start, start + limit));
+      const hasNext = start + items.length < all.length;
+      const hasPrev = start > 0 && items.length > 0;
+      return {
+        items,
+        pageInfo: {
+          limit,
+          hasNext,
+          hasPrev,
+          nextCursor: hasNext ? `offset:${start + items.length}` : null,
+          prevCursor: hasPrev ? `offset:${Math.max(0, start - limit)}` : null,
+        },
+      };
+    },
+  };
+  const projectRepo: ProjectRepository = {
+    find: async (id) => {
+      const p = projects.get(id);
+      return p && !p.deletedAt ? clone(p) : null;
+    },
+    findByIdempotency: async (createdBy, key) =>
+      clone(
+        [...projects.values()].find(
+          (p) => p.createdBy === createdBy && p.idempotencyKey === key,
+        ) ?? null,
+      ),
     create: async (p) => {
       projects.set(p.id, clone(p));
     },
@@ -143,34 +324,6 @@ function setup() {
           (t) => t.createdBy === createdBy && t.idempotencyKey === key,
         ) ?? null,
       ),
-    list: async ({ limit = 10, cursor, scope, status, assigneeId }) => {
-      const all = [...tasks.values()].filter((t) => {
-        if (t.deletedAt) return false;
-        if ('projectId' in scope) {
-          if (t.projectId !== scope.projectId) return false;
-          if (assigneeId && t.assigneeId !== assigneeId) return false;
-        } else {
-          if (!scope.projectIds.includes(t.projectId)) return false;
-          if (t.assigneeId !== scope.assigneeId) return false;
-        }
-        if (status && t.status !== status) return false;
-        return true;
-      });
-      const start = cursor ? Number(cursor.replace(/^offset:/, '')) : 0;
-      const items = clone(all.slice(start, start + limit));
-      const hasNext = start + items.length < all.length;
-      const hasPrev = start > 0 && items.length > 0;
-      return {
-        items,
-        pageInfo: {
-          limit,
-          hasNext,
-          hasPrev,
-          nextCursor: hasNext ? `offset:${start + items.length}` : null,
-          prevCursor: hasPrev ? `offset:${Math.max(0, start - limit)}` : null,
-        },
-      };
-    },
     nextNumber: async () => tasks.size + 1,
     create: async (t) => {
       tasks.set(t.id, clone(t));
@@ -213,26 +366,45 @@ function setup() {
   const projectMemberAddedEvents: unknown[] = [];
   return {
     handlers: {
-      ListProjects: new ListProjectsHandler(projectRepo),
+      ListProjects: new ListProjectsHandler(projectViews),
       GetProject: new GetProjectHandler(projectRepo),
-      CreateProject: new CreateProjectHandler(projectRepo, clock, ids),
-      UpdateProject: new UpdateProjectHandler(projectRepo, clock, {
-        run: (fn) => fn(),
-      }),
-      ArchiveProject: new ArchiveProjectHandler(projectRepo, clock, {
-        run: (fn) => fn(),
-      }),
-      RestoreProject: new RestoreProjectHandler(projectRepo, clock, {
-        run: (fn) => fn(),
-      }),
-      DeleteProject: new DeleteProjectHandler(projectRepo, clock, {
-        run: (fn) => fn(),
-      }),
+      CreateProject: new CreateProjectHandler(
+        projectRepo,
+        clock,
+        ids,
+        { run: (fn) => fn() },
+        listViewProjector,
+      ),
+      UpdateProject: new UpdateProjectHandler(
+        projectRepo,
+        clock,
+        { run: (fn) => fn() },
+        listViewProjector,
+      ),
+      ArchiveProject: new ArchiveProjectHandler(
+        projectRepo,
+        clock,
+        { run: (fn) => fn() },
+        listViewProjector,
+      ),
+      RestoreProject: new RestoreProjectHandler(
+        projectRepo,
+        clock,
+        { run: (fn) => fn() },
+        listViewProjector,
+      ),
+      DeleteProject: new DeleteProjectHandler(
+        projectRepo,
+        clock,
+        { run: (fn) => fn() },
+        listViewProjector,
+      ),
       SetProjectManager: new SetProjectManagerHandler(
         projectRepo,
         clock,
         { run: (fn) => fn() },
         { publish: (data) => { managerChangedEvents.push(data); } },
+        listViewProjector,
       ),
       ListMembers: new ListMembersHandler(projectRepo),
       AddProjectMember: new AddProjectMemberHandler(
@@ -240,15 +412,17 @@ function setup() {
         clock,
         { run: (fn) => fn() },
         { publish: (data) => { projectMemberAddedEvents.push(data); } },
+        listViewProjector,
       ),
       RemoveProjectMember: new RemoveProjectMemberHandler(
         projectRepo,
         taskRepo,
         clock,
         { run: (fn) => fn() },
+        listViewProjector,
       ),
-      ListTasks: new ListTasksHandler(projectRepo, taskRepo),
-      ListMyTasks: new ListMyTasksHandler(projectRepo, taskRepo),
+      ListTasks: new ListTasksHandler(projectViews, taskViews),
+      ListMyTasks: new ListMyTasksHandler(taskViews),
       GetTask: new GetTaskHandler(projectRepo, taskRepo),
       CreateTask: new CreateTaskHandler(
         projectRepo,
@@ -257,14 +431,22 @@ function setup() {
         ids,
         { run: (fn) => fn() },
         { publish: (data) => { taskAssignedEvents.push(data); } },
+        listViewProjector,
       ),
-      UpdateTask: new UpdateTaskHandler(projectRepo, taskRepo, clock),
+      UpdateTask: new UpdateTaskHandler(
+        projectRepo,
+        taskRepo,
+        clock,
+        { run: (fn) => fn() },
+        listViewProjector,
+      ),
       ChangeTaskStatus: new ChangeTaskStatusHandler(
         projectRepo,
         taskRepo,
         clock,
         { run: (fn) => fn() },
         { publish: (data) => { taskReviewEvents.push(data); } },
+        listViewProjector,
       ),
       AssignTask: new AssignTaskHandler(
         projectRepo,
@@ -272,11 +454,20 @@ function setup() {
         clock,
         { run: (fn) => fn() },
         { publish: (data) => { taskAssignedEvents.push(data); } },
+        listViewProjector,
       ),
-      DeleteTask: new DeleteTaskHandler(projectRepo, taskRepo, clock),
+      DeleteTask: new DeleteTaskHandler(
+        projectRepo,
+        taskRepo,
+        clock,
+        { run: (fn) => fn() },
+        listViewProjector,
+      ),
     },
     projects,
     tasks,
+    projectViewsMap,
+    taskViewsMap,
     projectRepo,
     taskRepo,
     managerChangedEvents,
@@ -717,47 +908,53 @@ describe('resource use-case handlers', () => {
       },
     ]);
   });
-  it('ListMyTasksHandler traverses multiple cursor pages of visible projects', async () => {
-    const { handlers, projects, tasks } = setup();
+  it('ListMyTasksHandler reads assigned tasks scoped by participantIds directly from task_list_view', async () => {
+    const { handlers, taskViewsMap } = setup();
     const pm = actor('pm');
-    // Create 105 projects (> limit 100) so ListMyTasksHandler must follow nextCursor across 2 pages.
     const now = '2026-11-30T00:00:00.000Z';
-    for (let i = 1; i <= 105; i++) {
-      projects.set(`p-${i}`, {
-        id: `p-${i}`,
-        key: `P${i}`,
-        name: `Project ${i}`,
-        status: 'active',
-        managerId: 'pm',
-        managerAssignedBy: 'pm',
-        managerAssignedAt: now,
-        members: [],
-        createdBy: 'pm',
-        createdAt: now,
-        updatedAt: now,
-        version: 1,
-        deletedAt: null,
-      });
-    }
-    tasks.set('t-last', {
-      id: 't-last',
+    taskViewsMap.set('t-visible', {
+      id: 't-visible',
       projectId: 'p-105',
+      projectKey: 'P105',
+      projectName: 'Project 105',
+      key: 'P105-1',
       number: 1,
-      title: 'Task on page 2 project',
+      title: 'Visible task',
       status: 'todo',
       priority: 'medium',
+      dueDate: null,
       assigneeId: 'pm',
-      reporterId: 'pm',
-      labels: [],
-      createdBy: 'pm',
-      createdAt: now,
+      assigneeName: null,
+      participantIds: ['pm'],
+      approval: null,
       updatedAt: now,
-      version: 1,
-      deletedAt: null,
+      createdAt: now,
+      sourceVersion: 1,
+    });
+    taskViewsMap.set('t-removed-project', {
+      id: 't-removed-project',
+      projectId: 'p-old',
+      projectKey: 'OLD',
+      projectName: 'Removed Project',
+      key: 'OLD-1',
+      number: 2,
+      title: 'Historical task outside participantIds',
+      status: 'done',
+      priority: 'medium',
+      dueDate: null,
+      assigneeId: 'pm',
+      assigneeName: null,
+      participantIds: ['other-pm'],
+      approval: null,
+      updatedAt: now,
+      createdAt: now,
+      sourceVersion: 1,
     });
     const res = await handlers.ListMyTasks.execute({ actor: pm, filter: {} });
     expect(res.items).toHaveLength(1);
-    expect(res.items[0].id).toBe('t-last');
+    expect(res.items[0].id).toBe('t-visible');
+    expect(res.items[0]).not.toHaveProperty('participantIds');
+    expect(res.items[0]).not.toHaveProperty('sourceVersion');
   });
 
   it('publishes task.assigned only on assignment or assignee change (never unassigned, unchanged, or replay)', async () => {
@@ -984,8 +1181,32 @@ describe('resource use-case handlers', () => {
       name: 'ProjectTaskLockConflictError',
       errorLabels: ['TransientTransactionError'],
     });
+    await expect(
+      handlers.UpdateTask.execute(
+        new UpdateTaskCommand(pm, created.id, { title: 'Blocked' }),
+      ),
+    ).rejects.toMatchObject({
+      name: 'ProjectTaskLockConflictError',
+      errorLabels: ['TransientTransactionError'],
+    });
+    await expect(
+      handlers.ChangeTaskStatus.execute(
+        new ChangeTaskStatusCommand(pm, created.id, 'in_progress'),
+      ),
+    ).rejects.toMatchObject({
+      name: 'ProjectTaskLockConflictError',
+      errorLabels: ['TransientTransactionError'],
+    });
+    await expect(
+      handlers.DeleteTask.execute(new DeleteTaskCommand(pm, created.id)),
+    ).rejects.toMatchObject({
+      name: 'ProjectTaskLockConflictError',
+      errorLabels: ['TransientTransactionError'],
+    });
     expect(saveSpy).not.toHaveBeenCalled();
     expect(tasks.get(created.id)?.assigneeId).toBeNull();
+    expect(tasks.get(created.id)?.title).toBe('Task 1');
+    expect(tasks.get(created.id)?.deletedAt).toBeNull();
     expect(taskAssignedEvents).toHaveLength(0);
   });
 });

@@ -236,6 +236,8 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     for (const name of [
       'projects',
       'tasks',
+      'project_list_view',
+      'task_list_view',
       'task_counters',
       'timesheets',
       'time_entries',

@@ -65,6 +65,12 @@ export abstract class IdGenerator {
   abstract next(): string;
 }
 
+export interface UserLabelSnapshot {
+  readonly label: string | null;
+  readonly profileVersion: number;
+}
+
 export abstract class UserLabelReaderPort {
   abstract readLabel(userId: string): Promise<string | null>;
+  abstract readLabelSnapshot(userId: string): Promise<UserLabelSnapshot>;
 }

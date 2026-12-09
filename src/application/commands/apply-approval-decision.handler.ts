@@ -1,4 +1,9 @@
 import type { Timesheet } from '../../domain/time-tracking/time-tracking';
+import {
+  noopListViewProjector,
+  type ListViewProjector,
+  type TaskListViewReader,
+} from '../ports/list-views.ports';
 import type {
   Clock as ResourceClock,
   ProjectRepository,
@@ -25,6 +30,15 @@ export interface ApprovalDecisionInput {
 
 export type ApprovalDecisionOutcome = 'applied' | 'ignored';
 
+function createApprovalProjectLockConflictError(): Error {
+  const error = new Error(
+    'Project changed concurrently while applying approval decision',
+  ) as Error & { errorLabels: string[] };
+  error.name = 'ProjectTaskLockConflictError';
+  error.errorLabels = ['TransientTransactionError'];
+  return error;
+}
+
 export class ApplyApprovalDecisionHandler {
   constructor(
     private readonly projects: ProjectRepository,
@@ -33,6 +47,8 @@ export class ApplyApprovalDecisionHandler {
     private readonly taskCompletionEvents: TaskCompletionPublisher,
     private readonly timeTracking: TimeTrackingRepository,
     private readonly timeTrackingClock: TimeTrackingClock,
+    private readonly listViews: ListViewProjector = noopListViewProjector,
+    private readonly taskViews?: Pick<TaskListViewReader, 'findById'>,
   ) {}
 
   async execute(
@@ -78,9 +94,26 @@ export class ApplyApprovalDecisionHandler {
   ): Promise<ApprovalDecisionOutcome> {
     const task = await this.tasks.find(input.subject.id);
     if (!task || task.status !== 'in_review') return 'ignored';
+    const project = await this.projects.find(task.projectId);
+    if (!project || project.status !== 'active') return 'ignored';
+    if (this.taskViews) {
+      const view = await this.taskViews.findById(task.id);
+      if (
+        view?.decidedRequestIds?.includes(input.requestId) ||
+        (view?.approval?.pending === true &&
+          view.approval.requestId &&
+          view.approval.requestId !== input.requestId)
+      ) {
+        return 'ignored';
+      }
+    }
+    const locked = await this.projects.lockActiveForTask(project.id, {
+      expectedVersion: project.version,
+    });
+    if (!locked) {
+      throw createApprovalProjectLockConflictError();
+    }
     if (input.decision === 'approved') {
-      const project = await this.projects.find(task.projectId);
-      if (!project) return 'ignored';
       task.status = 'done';
       task.reviewedBy = input.decidedBy;
       task.reviewedAt = input.occurredAt;
@@ -90,6 +123,11 @@ export class ApplyApprovalDecisionHandler {
         delete task.reviewNote;
       }
       await saveTask(this.tasks, this.resourceClock, task);
+      await this.listViews.onTaskApprovalDecisionApplied({
+        task,
+        previousStatus: 'in_review',
+        requestId: input.requestId,
+      });
       await this.taskCompletionEvents.publish({
         taskId: task.id,
         projectId: task.projectId,
@@ -109,6 +147,11 @@ export class ApplyApprovalDecisionHandler {
       delete task.reviewNote;
     }
     await saveTask(this.tasks, this.resourceClock, task);
+    await this.listViews.onTaskApprovalDecisionApplied({
+      task,
+      previousStatus: 'in_review',
+      requestId: input.requestId,
+    });
     return 'applied';
   }
 }

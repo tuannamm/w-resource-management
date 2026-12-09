@@ -12,7 +12,10 @@ beforeAll(async () => {
   const suite = expect.getState().testPath?.split('/').pop() ?? 'integration';
   infra = await acquireTestInfra({
     project: 'w-resource-management', suite,
-    services: suite.startsWith('approval-flow') ? ['mongo', 'rabbitmq'] : ['mongo'],
+    services:
+      suite.startsWith('approval-flow') || suite.startsWith('list-views')
+        ? ['mongo', 'rabbitmq']
+        : ['mongo'],
   });
   process.env.W1_MONGO_URI = infra.mongo!.uri;
   process.env.TIME_TRACKING_MONGO_URI = infra.mongo!.uri;

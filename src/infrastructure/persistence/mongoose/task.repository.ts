@@ -1,14 +1,8 @@
 import type { UnitOfWork } from '@lib-infrastructure/database';
-import { MAX_FLAT_OR_BRANCHES, paginate } from '@lib-infrastructure/database';
 import { Schema, type Connection, type Model } from 'mongoose';
-import type {
-  Page,
-  TaskFilter,
-  TaskRepository,
-} from '../../../application/ports/resource.ports';
-import { taskListSpec } from '../../../bootstrap/list-specs';
+import type { TaskRepository } from '../../../application/ports/resource.ports';
 import type { Task } from '../../../domain/task/task';
-import { escapeRegex, fromDocument, toDocument } from './persistence-mapper';
+import { fromDocument, toDocument } from './persistence-mapper';
 
 const taskSchema = new Schema(
   {
@@ -47,36 +41,7 @@ taskSchema.index(
     partialFilterExpression: { idempotencyKey: { $type: 'string' } },
   },
 );
-// Keyset pagination indexes: { ...equalityFilters, sortField: 1, _id: 1 }
-taskSchema.index({ projectId: 1, number: 1, _id: 1 }, activeOnly);
-taskSchema.index({ projectId: 1, createdAt: 1, _id: 1 }, activeOnly);
-taskSchema.index({ projectId: 1, status: 1, number: 1, _id: 1 }, activeOnly);
-taskSchema.index({ projectId: 1, status: 1, createdAt: 1, _id: 1 }, activeOnly);
-// Assignee-leading indexes back GET /me/tasks when the caller belongs to >32 projects
-// (using projectId: {$in} without $or so MongoDB never falls back to an in-memory SORT).
-taskSchema.index({ assigneeId: 1, number: 1, _id: 1 }, activeOnly);
-taskSchema.index({ assigneeId: 1, createdAt: 1, _id: 1 }, activeOnly);
-taskSchema.index({ assigneeId: 1, status: 1, number: 1, _id: 1 }, activeOnly);
-taskSchema.index({ assigneeId: 1, status: 1, createdAt: 1, _id: 1 }, activeOnly);
-// Including projectId after assigneeId (+ optional status) lets GET /me/tasks expand
-// <=32 visible projectIds into flat $or SORT_MERGE branches without scanning historical
-// done tasks from projects the caller no longer belongs to.
-taskSchema.index({ assigneeId: 1, projectId: 1, number: 1, _id: 1 }, activeOnly);
-taskSchema.index(
-  { assigneeId: 1, projectId: 1, createdAt: 1, _id: 1 },
-  activeOnly,
-);
-taskSchema.index(
-  { assigneeId: 1, status: 1, projectId: 1, number: 1, _id: 1 },
-  activeOnly,
-);
-taskSchema.index(
-  { assigneeId: 1, status: 1, projectId: 1, createdAt: 1, _id: 1 },
-  activeOnly,
-);
-
-// Each project branch expands into 2 seek branches (strict + tie), so cap $or at half of MAX_FLAT_OR_BRANCHES.
-const MAX_ME_TASK_OR_PROJECTS = Math.floor(MAX_FLAT_OR_BRANCHES / 2);
+taskSchema.index({ projectId: 1, assigneeId: 1, status: 1 }, activeOnly);
 
 const counterSchema = new Schema(
   { _id: String, seq: { type: Number, default: 0 } },
@@ -122,58 +87,6 @@ export class MongoTaskRepository implements TaskRepository {
       .lean()
       .exec();
     return document ? fromDocument<Task>(document) : null;
-  }
-  async list(filter: TaskFilter): Promise<Page<Task>> {
-    const baseScope: Record<string, unknown> = { deletedAt: null };
-    const userFilter: Record<string, unknown> = filter.status
-      ? { status: filter.status }
-      : {};
-    let routeScope: Record<string, unknown>;
-
-    if ('projectId' in filter.scope) {
-      baseScope.projectId = filter.scope.projectId;
-      // Bind caller-selected path projectId into filterHash (D9) while keeping it in baseScope for anchor isolation.
-      routeScope = { route: 'project-tasks', projectId: filter.scope.projectId };
-      if (filter.assigneeId) userFilter.assigneeId = filter.assigneeId;
-      if (filter.priority) userFilter.priority = filter.priority;
-      if (filter.search) {
-        userFilter.title = {
-          $regex: escapeRegex(filter.search),
-          $options: 'i',
-        };
-      }
-    } else {
-      // GET /me/tasks: server-enforced scope (assigneeId + visible projectIds) stays strictly in baseScope (never hashed).
-      routeScope = { route: 'my-tasks' };
-      baseScope.assigneeId = filter.scope.assigneeId;
-      const projectIds = [...new Set(filter.scope.projectIds)];
-      if (projectIds.length === 0) {
-        // Short-circuit empty visibility while still letting paginate() validate request/cursor.
-        baseScope._id = { $in: [] };
-      } else if (projectIds.length === 1) {
-        baseScope.projectId = projectIds[0];
-      } else if (projectIds.length <= MAX_ME_TASK_OR_PROJECTS) {
-        baseScope.$or = projectIds.map((projectId) => ({ projectId }));
-      } else {
-        // >32 projects: avoid nested $or by using $in backed by { assigneeId, [status,] field, _id }.
-        baseScope.projectId = { $in: projectIds };
-      }
-    }
-
-    return paginate<Task>(this.model, {
-      spec: taskListSpec,
-      request: {
-        sort: filter.sort,
-        order: filter.order,
-        limit: filter.limit,
-        cursor: filter.cursor,
-        anchor: filter.anchor,
-      },
-      baseScope,
-      filter: userFilter,
-      routeScope,
-      map: (item) => fromDocument<Task>(item),
-    });
   }
   async nextNumber(projectId: string): Promise<number> {
     const result = await this.counter

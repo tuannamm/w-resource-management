@@ -1,6 +1,7 @@
 import type { Project } from '../domain/project/project';
 import type { Actor } from '../domain/project/project-access';
 import type { Task } from '../domain/task/task';
+import { projectParticipantIds } from './read-models/list-view.mappers';
 export function projectView(project: Project, actor: Actor) {
   const {
     approvalRevision: _approvalRevision,
@@ -13,7 +14,7 @@ export function projectView(project: Project, actor: Actor) {
   } = project;
   return {
     ...rest,
-    memberCount: members.length + 1,
+    memberCount: projectParticipantIds(project).length,
     myRole:
       actor.userId === project.managerId
         ? 'manager'

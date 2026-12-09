@@ -19,12 +19,12 @@ export const projectListSpec = defineListSpec({
   },
   defaultSort: { by: 'createdAt', order: 'desc' },
   limit: { default: 10, max: 100 },
-  filters: ['participantId', 'status', 'search'],
+  filters: ['participantIds', 'status', 'search'],
   indexedShapes: [
     [],
     ['status'],
-    ['participantId'],
-    ['participantId', 'status'],
+    ['participantIds'],
+    ['participantIds', 'status'],
   ],
 });
 
@@ -37,14 +37,25 @@ export const taskListSpec = defineListSpec({
   },
   defaultSort: { by: 'number', order: 'desc' },
   limit: { default: 10, max: 100 },
-  filters: ['projectId', 'status', 'assigneeId', 'priority', 'search'],
+  filters: [
+    'projectId',
+    'participantIds',
+    'status',
+    'assigneeId',
+    'priority',
+    'search',
+  ],
   indexedShapes: [
     ['projectId'],
     ['projectId', 'status'],
-    ['assigneeId'],
-    ['assigneeId', 'status'],
-    ['assigneeId', 'projectId'],
-    ['assigneeId', 'status', 'projectId'],
+    ['projectId', 'assigneeId'],
+    ['projectId', 'priority'],
+    ['projectId', 'participantIds'],
+    ['projectId', 'participantIds', 'status'],
+    ['projectId', 'participantIds', 'assigneeId'],
+    ['projectId', 'participantIds', 'priority'],
+    ['assigneeId', 'participantIds'],
+    ['assigneeId', 'participantIds', 'status'],
   ],
 });
 
