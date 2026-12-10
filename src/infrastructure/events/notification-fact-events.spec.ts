@@ -33,6 +33,8 @@ describe('notification fact integration events', () => {
       taskTitle: 'Implement notification events',
       projectName: 'Core Platform',
       assigneeId: randomUUID(),
+      status: 'todo',
+      entityVersion: 1,
     };
     const event = RequestContext.run(
       { requestId, actor: { type: 'user', id: actorId } },
@@ -94,6 +96,13 @@ describe('notification fact integration events', () => {
       projectId: randomUUID(),
       projectName: 'Core Platform',
       userId: randomUUID(),
+      key: 'CORE',
+      status: 'active',
+      managerId: randomUUID(),
+      memberIds: [],
+      budgetMinutes: null,
+      submittedAt: null,
+      entityVersion: 1,
     };
     const event = RequestContext.run(
       { requestId, actor: { type: 'user', id: actorId } },

@@ -85,6 +85,19 @@ export class MongoTaskRepository implements TaskRepository {
       .session(this.uow?.currentSession() ?? null)
       .exec();
   }
+  async findOpen(projectId: string, assigneeId: string): Promise<Task[]> {
+    const documents = await this.model
+      .find({
+        projectId,
+        assigneeId,
+        status: { $ne: 'done' },
+        deletedAt: null,
+      })
+      .session(this.uow?.currentSession() ?? null)
+      .lean()
+      .exec();
+    return documents.map(TaskMapper.toDomain);
+  }
   async reassignOpen(
     projectId: string,
     assigneeId: string,

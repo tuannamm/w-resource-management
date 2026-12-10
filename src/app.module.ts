@@ -63,6 +63,14 @@ import {
   CreateApprovalRequestCommand,
   ReassignApproversCommand,
 } from './infrastructure/commands';
+import {
+  publishingProjects,
+  publishingTasks,
+} from './application/facts/publishing-repositories';
+import { OutboxResourceFacts } from './infrastructure/events/outbox-resource-facts';
+import { DashboardSnapshotHandler } from './application/dashboard/snapshot';
+import { MongoDashboardSnapshotReader } from './infrastructure/persistence/mongoose/dashboard-snapshot.reader';
+import { DashboardController } from './presentation/tcp/dashboard.controller';
 import { DiscoveredActivityLogClient } from './infrastructure/activity-log.client';
 import { DiscoveredAuthorizationChecker } from './infrastructure/authorization.client';
 import {
@@ -229,6 +237,7 @@ export class AppModule {
         ProjectController,
         TaskController,
         MemberController,
+        DashboardController,
         ApprovalEventsController,
         UserEventsController,
       ],
@@ -377,6 +386,30 @@ export class AppModule {
         },
         DiscoveredActivityLogClient,
         {
+          provide: DashboardSnapshotHandler,
+          inject: [
+            getDatabaseConnectionToken(),
+            TimeTrackingClock,
+            ConfigService,
+          ],
+          useFactory: (
+            connection: DatabaseConnection,
+            clock: TimeTrackingClock,
+            config: ConfigService,
+          ) =>
+            new DashboardSnapshotHandler(
+              new MongoDashboardSnapshotReader(connection),
+              clock,
+              // Empty by default: no caller may read the snapshot.
+              new Set(
+                (config.get<string>('DASHBOARD_SNAPSHOT_CALLERS') ?? '')
+                  .split(',')
+                  .map((caller) => caller.trim())
+                  .filter(Boolean),
+              ),
+            ),
+        },
+        {
           provide: AUTHORIZATION_CHECKER,
           inject: [ConfigService],
           useFactory: (config: ConfigService) =>
@@ -391,26 +424,30 @@ export class AppModule {
         },
         {
           provide: PROJECT_REPOSITORY,
-          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          inject: [getDatabaseConnectionToken(), UnitOfWork, EventBus],
           useFactory: async (
             connection: DatabaseConnection,
             uow: UnitOfWork,
+            events: EventBus,
           ) => {
+            const facts = new OutboxResourceFacts(events, connection, uow);
             const repository = new MongoProjectRepository(connection, uow);
             await repository.ensureIndexes();
-            return repository;
+            return publishingProjects(repository, facts);
           },
         },
         {
           provide: TASK_REPOSITORY,
-          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          inject: [getDatabaseConnectionToken(), UnitOfWork, EventBus],
           useFactory: async (
             connection: DatabaseConnection,
             uow: UnitOfWork,
+            events: EventBus,
           ) => {
+            const facts = new OutboxResourceFacts(events, connection, uow);
             const repository = new MongoTaskRepository(connection, uow);
             await repository.ensureIndexes();
-            return repository;
+            return publishingTasks(repository, facts);
           },
         },
         {

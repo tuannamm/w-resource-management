@@ -31,6 +31,8 @@ export class TimeEntryOriginalPersistenceEntity {
     { fields: { projectId: 1, workDate: 1, _id: 1 } },
     { fields: { projectId: 1, userId: 1, workDate: 1, _id: 1 } },
     { fields: { projectId: 1, weekStart: 1 } },
+    // Dashboard reconciliation pages a date window across all projects.
+    { fields: { workDate: 1, _id: 1 } },
     {
       fields: { createdBy: 1, idempotencyKey: 1 },
       options: {

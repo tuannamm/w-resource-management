@@ -938,6 +938,12 @@ describe('resource use-case handlers', () => {
         projectName: 'Project',
         previousManagerId: 'pm-1',
         managerId: 'pm-2',
+        key: 'PM',
+        status: 'active',
+        memberIds: ['pm-1'],
+        budgetMinutes: null,
+        submittedAt: null,
+        entityVersion: 2,
       },
     ]);
   });
@@ -1035,6 +1041,8 @@ describe('resource use-case handlers', () => {
         taskTitle: 'Assigned at create',
         projectName: 'Assign Project',
         assigneeId: 'mem-1',
+        status: 'todo',
+        entityVersion: 1,
       },
     ]);
     expect(taskAssignedEvents[0]).not.toHaveProperty('previousAssigneeId');
@@ -1077,6 +1085,8 @@ describe('resource use-case handlers', () => {
       taskTitle: 'Unassigned task',
       projectName: 'Assign Project',
       assigneeId: 'mem-1',
+      status: 'todo',
+      entityVersion: 2,
     });
     expect(taskAssignedEvents[1]).not.toHaveProperty('previousAssigneeId');
 
@@ -1099,6 +1109,8 @@ describe('resource use-case handlers', () => {
       projectName: 'Assign Project',
       assigneeId: 'mem-2',
       previousAssigneeId: 'mem-1',
+      status: 'todo',
+      entityVersion: 3,
     });
 
     // Unassign mem-2 -> null saves version 4 and does not emit
@@ -1141,6 +1153,13 @@ describe('resource use-case handlers', () => {
         projectId: p.id,
         projectName: 'Member Project',
         userId: 'mem-1',
+        key: 'MB',
+        status: 'active',
+        managerId: 'pm',
+        memberIds: ['mem-1'],
+        budgetMinutes: null,
+        submittedAt: null,
+        entityVersion: 2,
       },
     ]);
 
@@ -1175,6 +1194,13 @@ describe('resource use-case handlers', () => {
       projectId: p.id,
       projectName: 'Member Project',
       userId: 'mem-1',
+      key: 'MB',
+      status: 'active',
+      managerId: 'pm',
+      memberIds: ['mem-1'],
+      budgetMinutes: null,
+      submittedAt: null,
+      entityVersion: 4,
     });
   });
 

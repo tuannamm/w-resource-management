@@ -1,6 +1,8 @@
 import { BaseEvent, IntegrationEvent } from '@lib-infrastructure/events';
 import {
   IsDateString,
+  IsInt,
+  Min,
   IsString,
   IsUUID,
   Matches,
@@ -23,6 +25,7 @@ export class TimesheetSubmittedData implements TimesheetSubmittedPayload {
   @IsDateString({ strict: true })
   weekStart!: string;
   @IsUUID('4') submittedBy!: string;
+  @IsInt() @Min(1) entityVersion!: number;
 }
 
 @IntegrationEvent({

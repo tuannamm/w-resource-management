@@ -88,6 +88,7 @@ export class MongoProjectRepository implements ProjectRepository {
                 taskLockSeq: '$taskLockSeq',
                 managerLockSeq: '$managerLockSeq',
                 writeLockSeq: '$writeLockSeq',
+                budgetSeq: '$budgetSeq',
               },
             ],
           },

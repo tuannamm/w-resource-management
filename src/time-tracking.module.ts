@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { Logger, Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
+import { EventBus } from '@nestjs/cqrs';
+import {
+  publishingBudget,
+  publishingTimeTracking,
+} from './application/facts/publishing-repositories';
+import { OutboxResourceFacts } from './infrastructure/events/outbox-resource-facts';
 import {
   DatabaseModule,
   UnitOfWork,
@@ -42,20 +48,34 @@ import { TimeTrackingController } from './presentation/tcp/time-tracking/time-tr
     },
     {
       provide: TimeTrackingRepository,
-      inject: [getDatabaseConnectionToken(), UnitOfWork],
-      useFactory: async (connection: DatabaseConnection, uow: UnitOfWork) => {
+      inject: [getDatabaseConnectionToken(), UnitOfWork, EventBus],
+      useFactory: async (
+        connection: DatabaseConnection,
+        uow: UnitOfWork,
+        events: EventBus,
+      ) => {
         const repository = new MongooseTimeTrackingRepository(connection, uow);
         await repository.ensureIndexes();
-        return repository;
+        return publishingTimeTracking(
+          repository,
+          new OutboxResourceFacts(events, connection, uow),
+        );
       },
     },
     {
       provide: BudgetRepository,
-      inject: [getDatabaseConnectionToken(), UnitOfWork],
-      useFactory: async (connection: DatabaseConnection, uow: UnitOfWork) => {
+      inject: [getDatabaseConnectionToken(), UnitOfWork, EventBus],
+      useFactory: async (
+        connection: DatabaseConnection,
+        uow: UnitOfWork,
+        events: EventBus,
+      ) => {
         const repository = new MongooseBudgetRepository(connection, uow);
         await repository.ensureIndexes();
-        return repository;
+        return publishingBudget(
+          repository,
+          new OutboxResourceFacts(events, connection, uow),
+        );
       },
     },
     DiscoveredApprovalStatusClient,

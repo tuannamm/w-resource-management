@@ -5,6 +5,7 @@ import type {
 } from '../../domain/project/project';
 import type { TimeEntry } from '../../domain/time-tracking/time-tracking';
 import type { Page, PageRequest } from './resource.ports';
+import type { ProjectRow } from '../facts/resource-facts';
 
 export interface ProjectReviewFilter {
   userId?: string;
@@ -50,19 +51,21 @@ export interface ProjectReviewDecisionFact extends ProjectReviewFact {
   reason?: string;
   settledMinutes?: number;
 }
+export type ProjectReviewRowFact = ProjectReviewFact & ProjectRow;
 export abstract class ProjectReviewPublisher {
   abstract submitted(
-    data: ProjectReviewFact,
+    data: ProjectReviewRowFact,
     scopeRevision: number,
   ): Promise<void>;
   abstract approved(
-    data: ProjectReviewDecisionFact & { settledMinutes: number },
+    data: ProjectReviewDecisionFact & ProjectRow & { settledMinutes: number },
   ): Promise<void>;
   abstract rejected(
-    data: ProjectReviewDecisionFact & {
-      reason: string;
-      reasonCode: ProjectDecisionReasonCode | null;
-    },
+    data: ProjectReviewDecisionFact &
+      ProjectRow & {
+        reason: string;
+        reasonCode: ProjectDecisionReasonCode | null;
+      },
   ): Promise<void>;
   abstract entryChanged(
     data: ProjectReviewFact & {

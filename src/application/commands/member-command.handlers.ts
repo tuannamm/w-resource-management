@@ -29,6 +29,7 @@ import {
   saveProject,
 } from '../resource-support';
 import { memberView } from '../resource-view';
+import { projectRow } from '../facts/resource-facts';
 
 import {
   AddProjectMemberCommand,
@@ -72,8 +73,7 @@ export class AddProjectMemberHandler {
         await saveProject(this.projects, this.clock, project);
         await this.listViews.onProjectParticipantsChanged(project);
         await this.events.publish({
-          projectId: project.id,
-          projectName: project.name,
+          ...projectRow(project),
           userId: member.userId,
         });
       }

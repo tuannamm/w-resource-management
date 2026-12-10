@@ -1,12 +1,16 @@
 import { BaseEvent, IntegrationEvent } from '@lib-infrastructure/events';
 import { IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import { ProjectRowData } from './resource-fact.events';
 import type { ProjectManagerChangedPayload } from '../../application/ports/task-completion.ports';
 
-export class ProjectManagerChangedData implements ProjectManagerChangedPayload {
-  @IsUUID('4') projectId!: string;
-  @IsString() @Matches(/\S/) @MaxLength(200) projectName!: string;
+export class ProjectManagerChangedData
+  extends ProjectRowData
+  implements ProjectManagerChangedPayload
+{
+  @IsUUID('4') declare projectId: string;
+  @IsString() @Matches(/\S/) @MaxLength(200) declare projectName: string;
   @IsUUID('4') previousManagerId!: string;
-  @IsUUID('4') managerId!: string;
+  @IsUUID('4') declare managerId: string;
 }
 
 @IntegrationEvent({

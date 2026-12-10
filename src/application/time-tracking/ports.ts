@@ -63,6 +63,16 @@ export abstract class TimeTrackingRepository {
     entry: TimeEntry,
     expectedVersion?: number,
   ): Promise<void>;
+  /**
+   * Same guarantee as updateEntry for many entries; a stale version fails the
+   * whole call. Needs a transaction to be all-or-nothing.
+   */
+  async updateEntries(
+    updates: readonly { entry: TimeEntry; expectedVersion: number }[],
+  ): Promise<void> {
+    for (const { entry, expectedVersion } of updates)
+      await this.updateEntry(entry, expectedVersion);
+  }
   abstract deleteEntry(
     id: string,
     userId: string,

@@ -1,6 +1,8 @@
 import { BaseEvent, IntegrationEvent } from '@lib-infrastructure/events';
 import {
+  IsInt,
   IsString,
+  Min,
   IsUUID,
   Matches,
   MaxLength,
@@ -17,6 +19,8 @@ export class TaskAssignedData implements TaskAssignedPayload {
   @ValidateIf((_object, value) => value !== undefined)
   @IsUUID('4')
   previousAssigneeId?: string;
+  @IsString() @Matches(/\S/) status!: string;
+  @IsInt() @Min(1) entityVersion!: number;
 }
 
 @IntegrationEvent({

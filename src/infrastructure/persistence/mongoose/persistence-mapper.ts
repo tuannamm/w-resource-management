@@ -16,6 +16,7 @@ export function fromDocument<T>(document: any): T {
     managerLockSeq: _managerLockSeq,
     taskLockSeq: _taskLockSeq,
     writeLockSeq: _writeLockSeq,
+    budgetSeq: _budgetSeq,
     ...rest
   } = document;
   const iso = (value: unknown) =>

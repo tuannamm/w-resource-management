@@ -242,6 +242,7 @@ export class SubmitTimesheetHandler {
           projectName: project.name,
           weekStart,
           submittedBy: actor.userId,
+          entityVersion: sheet.version,
         },
         scopeRevision,
       );

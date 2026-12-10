@@ -259,6 +259,8 @@ it('commits task + task.assigned together on create and assign, skips non-emitti
     (row) => row.envelope.data.assigneeId === member2Id,
   )!;
   expect(reassignRow.envelope.data).toEqual({
+    status: 'todo',
+    entityVersion: 3,
     taskId: unassigned.id,
     projectId,
     taskTitle: 'Unassigned task',

@@ -123,6 +123,7 @@ it('Nest adapters inherit application behavior and receive ports directly', asyn
     });
     expect(published[0]).toBeInstanceOf(TimesheetSubmittedEvent);
     expect((published[0] as TimesheetSubmittedEvent).data).toEqual({
+      entityVersion: 1,
       timesheetId: sheet.id,
       projectId: 'project',
       projectName: 'Project',

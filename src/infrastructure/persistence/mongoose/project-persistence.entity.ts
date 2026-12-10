@@ -97,6 +97,10 @@ export class ProjectPersistenceEntity {
   @Field({ type: Number, min: 0 })
   reservedMinutes!: number;
 
+  /** Orders project.budget_changed; moved only by the budget repository. */
+  @Field({ type: Number })
+  budgetSeq!: number;
+
   @Field({ type: String })
   createdBy!: string;
 

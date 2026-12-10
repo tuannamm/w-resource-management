@@ -1,3 +1,5 @@
+import type { ProjectRow } from '../facts/resource-facts';
+
 export interface TransactionRunner {
   run<T>(fn: () => Promise<T>): Promise<T>;
 }
@@ -30,11 +32,8 @@ export interface TaskReviewRequestedPublisher {
   ): void | Promise<void>;
 }
 
-export interface ProjectManagerChangedPayload {
-  projectId: string;
-  projectName: string;
+export interface ProjectManagerChangedPayload extends ProjectRow {
   previousManagerId: string;
-  managerId: string;
 }
 
 export interface ProjectManagerChangedPublisher {
@@ -50,6 +49,7 @@ export interface TimesheetSubmittedPayload {
   projectName: string;
   weekStart: string;
   submittedBy: string;
+  entityVersion: number;
 }
 
 export interface TimesheetSubmittedPublisher {
@@ -66,15 +66,15 @@ export interface TaskAssignedPayload {
   projectName: string;
   assigneeId: string;
   previousAssigneeId?: string;
+  status: string;
+  entityVersion: number;
 }
 
 export interface TaskAssignedPublisher {
   publish(data: TaskAssignedPayload): void | Promise<void>;
 }
 
-export interface ProjectMemberAddedPayload {
-  projectId: string;
-  projectName: string;
+export interface ProjectMemberAddedPayload extends ProjectRow {
   userId: string;
 }
 

@@ -146,6 +146,11 @@ it('publishes ProjectManagerChangedEvent through CQRS while UnitOfWork is active
         projectName: 'Project name',
         previousManagerId,
         managerId: nextManagerId,
+        status: 'active',
+        memberIds: [previousManagerId],
+        budgetMinutes: null,
+        submittedAt: null,
+        entityVersion: 2,
       });
     });
     const send = jest.fn((command) => {
@@ -280,6 +285,8 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
       taskTitle: 'Task title',
       projectName: 'Project name',
       assigneeId: memberId,
+      status: 'todo',
+      entityVersion: 1,
     });
     expect((published[1] as TaskAssignedEvent).data).toEqual({
       taskId,
@@ -288,6 +295,8 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
       projectName: 'Project name',
       assigneeId: actor.userId,
       previousAssigneeId: memberId,
+      status: 'todo',
+      entityVersion: 2,
     });
   } finally {
     if (previous === undefined) delete process.env.SERVICE_NAME;
@@ -319,6 +328,12 @@ it('publishes ProjectMemberAddedEvent through CQRS while UnitOfWork is active', 
         projectId,
         projectName: 'Project name',
         userId: memberId,
+        managerId: actor.userId,
+        status: 'active',
+        memberIds: [memberId],
+        budgetMinutes: null,
+        submittedAt: null,
+        entityVersion: 2,
       });
     });
     const handler = new NestAddProjectMemberHandler(

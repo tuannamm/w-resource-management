@@ -5,6 +5,7 @@ import {
 import { BaseEvent, IntegrationEvent } from '@lib-infrastructure/events';
 import { PROJECT_REVIEW_SYSTEM_ACTOR } from '../../application/project-review/project-settlement.handler';
 import {
+  IsArray,
   IsIn,
   IsInt,
   IsObject,
@@ -30,8 +31,17 @@ export class ProjectSubmittedData implements ProjectReviewFact {
   @IsInt() @Min(1) reviewRound!: number;
   @IsString() @Matches(/\S/) actor!: string;
 }
+/** The decision events also carry the full project row (see ProjectRowData). */
+export class ProjectReviewRowData extends ProjectSubmittedData {
+  @IsString() @Matches(/\S/) key!: string;
+  @IsString() @Matches(/\S/) status!: string;
+  @IsArray() @IsString({ each: true }) memberIds!: string[];
+  @IsOptional() @IsInt() budgetMinutes!: number | null;
+  @IsOptional() @IsString() submittedAt!: string | null;
+  @IsInt() @Min(1) entityVersion!: number;
+}
 export class ProjectApprovedData
-  extends ProjectSubmittedData
+  extends ProjectReviewRowData
   implements ProjectReviewDecisionFact
 {
   @IsString() @Matches(/\S/) requestId!: string;
@@ -39,7 +49,7 @@ export class ProjectApprovedData
   @IsInt() settledMinutes!: number;
 }
 export class ProjectRejectedData
-  extends ProjectSubmittedData
+  extends ProjectReviewRowData
   implements ProjectReviewDecisionFact
 {
   @IsString() @Matches(/\S/) requestId!: string;
@@ -104,10 +114,10 @@ const entryActivity = (d: ProjectReviewEntryChangedData) => ({
   type: 'project',
   action: 'submitted',
   version: 1,
-  data: ProjectSubmittedData,
+  data: ProjectReviewRowData,
   activity,
 })
-export class ProjectSubmittedEvent extends BaseEvent<ProjectSubmittedData> {}
+export class ProjectSubmittedEvent extends BaseEvent<ProjectReviewRowData> {}
 @IntegrationEvent({
   type: 'project',
   action: 'review_approved',

@@ -21,6 +21,7 @@ interface ProjectBudgetRow {
   budgetMinutes?: number | null;
   consumedMinutes?: number;
   reservedMinutes?: number;
+  budgetSeq?: number;
 }
 
 /**
@@ -69,6 +70,14 @@ export class MongooseBudgetRepository extends BudgetRepository {
       { session: this.session() },
     );
     return row ? this.snapshotOf(row) : null;
+  }
+  async budgetFact(projectId: string) {
+    const row = await this.projects().findOne({ _id: projectId } as never, {
+      session: this.session(),
+    });
+    return row
+      ? { ...this.snapshotOf(row), budgetSeq: row.budgetSeq ?? 0 }
+      : null;
   }
   async reservation(requestId: string) {
     const row = await this.model
@@ -143,7 +152,7 @@ export class MongooseBudgetRepository extends BudgetRepository {
           ],
         },
       } as never,
-      { $inc: { reservedMinutes: minutes } },
+      { $inc: { reservedMinutes: minutes, budgetSeq: 1 } },
       { session },
     );
     if (result.matchedCount !== 1) {
@@ -185,6 +194,7 @@ export class MongooseBudgetRepository extends BudgetRepository {
       {
         $inc: {
           reservedMinutes: -row.minutes,
+          budgetSeq: 1,
           ...(to === 'committed' ? { consumedMinutes: row.minutes } : {}),
         },
       },
@@ -207,6 +217,7 @@ export class MongooseBudgetRepository extends BudgetRepository {
       [
         {
           $set: {
+            budgetSeq: { $add: [{ $ifNull: ['$budgetSeq', 0] }, 1] },
             consumedMinutes: {
               $max: [
                 0,

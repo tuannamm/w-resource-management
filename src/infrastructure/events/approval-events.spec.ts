@@ -35,6 +35,7 @@ describe('resource approval integration events', () => {
       projectName: 'Core Platform',
       weekStart: '2026-11-30',
       submittedBy: userId,
+      entityVersion: 1,
     };
     const event = RequestContext.run(
       { requestId, actor: { type: 'user', id: userId } },
@@ -139,6 +140,12 @@ describe('resource approval integration events', () => {
       projectName: 'Core Platform',
       previousManagerId: randomUUID(),
       managerId: randomUUID(),
+      key: 'CORE',
+      status: 'active',
+      memberIds: [],
+      budgetMinutes: null,
+      submittedAt: null,
+      entityVersion: 2,
     };
     const event = RequestContext.run(
       { requestId, actor: { type: 'user', id: actorId } },

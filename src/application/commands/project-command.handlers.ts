@@ -29,6 +29,7 @@ import {
   saveProject,
 } from '../resource-support';
 import { projectView } from '../resource-view';
+import { projectRow } from '../facts/resource-facts';
 
 import {
   ArchiveProjectCommand,
@@ -209,10 +210,8 @@ export class SetProjectManagerHandler {
       );
       await this.events.publish(
         {
-          projectId: project.id,
-          projectName: project.name,
+          ...projectRow(project),
           previousManagerId,
-          managerId: project.managerId,
         },
         scopeRevision,
       );

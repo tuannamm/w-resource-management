@@ -22,6 +22,7 @@ import type {
 } from '../../domain/project/project';
 import { BudgetReservation } from '../../domain/time-tracking/time-tracking';
 import { fail, saveProject } from '../resource-support';
+import { projectRow } from '../facts/resource-facts';
 import { projectDelta, projectReviewFact } from './project-review.handlers';
 import {
   DEFAULT_RESERVATION_TTL_MS,
@@ -242,11 +243,12 @@ export class ProjectSettlementHandler {
               expiresAt: now,
             }),
           );
-        for (const entry of all)
-          await this.entries.updateEntry(
-            entry.approve(input.decidedBy, new Date(at), now),
-            entry.version ?? 1,
-          );
+        await this.entries.updateEntries(
+          all.map((entry) => ({
+            entry: entry.approve(input.decidedBy, new Date(at), now),
+            expectedVersion: entry.version ?? 1,
+          })),
+        );
         project.markReviewApproved(
           project.reviewRound,
           input.decidedBy,
@@ -271,6 +273,7 @@ export class ProjectSettlementHandler {
       );
       await this.listViews.onProjectStatusChanged(project);
       const data = {
+        ...projectRow(project),
         ...projectReviewFact(project, input.decidedBy),
         requestId: input.requestId,
         decidedBy: input.decidedBy,
@@ -314,6 +317,7 @@ export class ProjectSettlementHandler {
     await saveProject(this.projects, { now: () => now }, project);
     await this.listViews.onProjectStatusChanged(project);
     await this.events.rejected({
+      ...projectRow(project),
       ...projectReviewFact(project, input.decidedBy),
       requestId: input.requestId,
       decidedBy: input.decidedBy,

@@ -825,7 +825,8 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     });
     expect(
       await outbox.countDocuments({ 'envelope.correlationId': reviewReqId }),
-    ).toBe(2);
+      // task.review_requested, task.status_changed and the approval command.
+    ).toBe(3);
     expect(reviewCommand?.envelope).toMatchObject({
       source: 'w-resource-management',
       actor: { type: 'user', id: memberId },

@@ -135,6 +135,8 @@ export class CreateTaskHandler {
             taskTitle: task.title,
             projectName: project.name,
             assigneeId: task.assigneeId,
+            status: task.status,
+            entityVersion: task.version,
           });
         }
         return taskView(task, project);
@@ -293,6 +295,8 @@ export class AssignTaskHandler {
           projectName: project.name,
           assigneeId,
           ...(previousAssigneeId !== null ? { previousAssigneeId } : {}),
+          status: task.status,
+          entityVersion: task.version,
         });
       }
       return taskView(task, project);

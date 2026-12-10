@@ -1,4 +1,5 @@
 import { ProjectManagerChangedEvent } from './project-manager-changed.event';
+import { RESOURCE_FACT_EVENTS } from './resource-fact.events';
 import { ProjectMemberAddedEvent } from './project-member-added.event';
 import { TaskAssignedEvent } from './task-assigned.event';
 import { TaskCompletedEvent } from './task-completed.event';
@@ -42,4 +43,5 @@ export const RESOURCE_INTEGRATION_EVENTS = [
   ProjectManagerChangedEvent,
   TaskAssignedEvent,
   ProjectMemberAddedEvent,
+  ...Object.values(RESOURCE_FACT_EVENTS),
 ] as const;

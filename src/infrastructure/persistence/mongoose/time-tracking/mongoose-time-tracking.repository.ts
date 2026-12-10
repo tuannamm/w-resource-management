@@ -55,6 +55,7 @@ function entryVersionFilter(expectedVersion?: number): Record<string, unknown> {
   }
   return { version: expectedVersion };
 }
+const BULK_BATCH = 1000;
 export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   private readonly entryModel: Model<EntryRow>;
   private readonly sheetModel: Model<SheetRow>;
@@ -99,6 +100,14 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   async entry(id: string) {
     const row = await this.entryModel
       .findOne({ _id: id, deletedAt: null })
+      .session(this.session())
+      .lean()
+      .exec();
+    return row ? TimeEntryMapper.toDomain(row) : null;
+  }
+  async anyEntry(id: string) {
+    const row = await this.entryModel
+      .findById(id)
       .session(this.session())
       .lean()
       .exec();
@@ -187,9 +196,8 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       throw error;
     }
   }
-  async updateEntry(entry: TimeEntry, expectedVersion?: number) {
+  private entryWrite(entry: TimeEntry, expectedVersion?: number) {
     const { _id: id, ...rest } = TimeEntryMapper.toPersistence(entry);
-    const session = this.session() ?? undefined;
     const filter: Record<string, unknown> = {
       _id: id,
       ...entryVersionFilter(expectedVersion),
@@ -208,6 +216,36 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
     if (entry.deletedBy === undefined) delete setFields.deletedBy;
     const update: Record<string, unknown> = { $set: setFields };
     if (Object.keys(unsetFields).length > 0) update.$unset = unsetFields;
+    return { id, filter, update };
+  }
+  override async updateEntries(
+    updates: readonly { entry: TimeEntry; expectedVersion: number }[],
+  ) {
+    const session = this.session() ?? undefined;
+    // Bounded commands stay within the connection's socket timeout.
+    for (let i = 0; i < updates.length; i += BULK_BATCH) {
+      const batch = updates.slice(i, i + BULK_BATCH);
+      const result = await this.entryModel.bulkWrite(
+        batch.map(({ entry, expectedVersion }) => {
+          const { filter, update } = this.entryWrite(entry, expectedVersion);
+          return { updateOne: { filter, update } };
+        }),
+        { session },
+      );
+      if (result.matchedCount !== batch.length) fail('CONCURRENT_UPDATE');
+    }
+  }
+  async anyEntries(ids: readonly string[]) {
+    const rows = await this.entryModel
+      .find({ _id: { $in: ids } })
+      .session(this.session())
+      .lean()
+      .exec();
+    return rows.map(TimeEntryMapper.toDomain);
+  }
+  async updateEntry(entry: TimeEntry, expectedVersion?: number) {
+    const session = this.session() ?? undefined;
+    const { id, filter, update } = this.entryWrite(entry, expectedVersion);
     const result = await this.entryModel
       .updateOne(filter, update, { session })
       .exec();

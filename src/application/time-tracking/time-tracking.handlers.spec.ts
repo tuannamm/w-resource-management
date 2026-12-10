@@ -299,6 +299,7 @@ describe('submit (BT-D3, BT-D4, BT-D9)', () => {
           projectName: 'Project',
           weekStart: WEEK,
           submittedBy: 'pm',
+          entityVersion: 1,
         },
         revision: 1,
       },

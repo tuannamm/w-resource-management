@@ -21,6 +21,7 @@ import {
 } from '../resource-support';
 import { canSeeProject } from '../../domain/project/project-access';
 import { projectView } from '../resource-view';
+import { projectRow } from '../facts/resource-facts';
 import type {
   BudgetRepository,
   Clock,
@@ -138,7 +139,10 @@ export class ProjectSubmissionHandler {
       await saveProject(this.projects, { now: () => now }, current);
       await this.listViews.onProjectStatusChanged(current);
       await this.events.submitted(
-        projectReviewFact(current, actor.userId),
+        {
+          ...projectRow(current),
+          ...projectReviewFact(current, actor.userId),
+        },
         scopeRevision,
       );
       return projectView(current, actor);
