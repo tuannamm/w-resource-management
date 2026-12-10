@@ -1,7 +1,7 @@
+import { Task } from '../../../../domain/task/task';
+import { Project } from '../../../../domain/project/project';
 import type { Connection } from 'mongoose';
 import type { UnitOfWork } from '@lib-infrastructure/database';
-import type { Project } from '../../../../domain/project/project';
-import type { Task } from '../../../../domain/task/task';
 import { MongoListViewProjector } from './mongo-list-view.projector';
 
 describe('MongoListViewProjector', () => {
@@ -38,8 +38,8 @@ describe('MongoListViewProjector', () => {
         ),
       },
       models: {
-        ResourceProjectListView: { collection: projectCollection },
-        ResourceTaskListView: { collection: taskCollection },
+        project_list_view: { collection: projectCollection },
+        task_list_view: { collection: taskCollection },
       },
     } as unknown as Connection;
     const uow = {
@@ -65,7 +65,7 @@ describe('MongoListViewProjector', () => {
 
   it('passes transaction session and resolves manager/assignee labels on creates', async () => {
     const { projector, session, projectCollection, taskCollection } = setup();
-    const project: Project = {
+    const project: Project = Project.reconstitute({
       id: 'p1',
       key: 'PRJ',
       name: 'Alpha',
@@ -79,7 +79,7 @@ describe('MongoListViewProjector', () => {
       updatedAt: '2026-12-09T00:00:00.000Z',
       version: 1,
       deletedAt: null,
-    };
+    });
     await projector.onProjectCreated(project);
     expect(projectCollection.insertOne).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -92,7 +92,7 @@ describe('MongoListViewProjector', () => {
       { session },
     );
 
-    const task: Task = {
+    const task: Task = Task.reconstitute({
       id: 't1',
       projectId: 'p1',
       number: 1,
@@ -107,7 +107,7 @@ describe('MongoListViewProjector', () => {
       updatedAt: '2026-12-09T01:00:00.000Z',
       version: 1,
       deletedAt: null,
-    };
+    });
     await projector.onTaskCreated(task, project);
     expect(taskCollection.insertOne).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -127,7 +127,7 @@ describe('MongoListViewProjector', () => {
 
   it('guards sync updates with sourceVersion and skips task rename when project name did not change', async () => {
     const { projector, session, projectCollection, taskCollection } = setup();
-    const project = {
+    const project = Project.reconstitute({
       id: 'p1',
       key: 'PRJ',
       name: 'Same Name',
@@ -141,7 +141,7 @@ describe('MongoListViewProjector', () => {
       updatedAt: '2026-12-09T02:00:00.000Z',
       version: 2,
       deletedAt: null,
-    } as Project;
+    }) as Project;
 
     await projector.onProjectUpdated(project, 'Same Name');
     expect(projectCollection.updateOne).toHaveBeenCalledWith(
@@ -152,7 +152,7 @@ describe('MongoListViewProjector', () => {
     expect(taskCollection.updateMany).not.toHaveBeenCalled();
 
     await projector.onProjectUpdated(
-      { ...project, name: 'Renamed', version: 3 },
+      Project.reconstitute({ ...project, name: 'Renamed', version: 3 }),
       'Same Name',
     );
     expect(taskCollection.updateMany).toHaveBeenCalledWith(
@@ -207,7 +207,7 @@ describe('MongoListViewProjector', () => {
     );
 
     await projector.onTaskApprovalDecisionApplied({
-      task: {
+      task: Task.reconstitute({
         id: 't-1',
         projectId: 'p1',
         number: 1,
@@ -222,7 +222,7 @@ describe('MongoListViewProjector', () => {
         updatedAt: '2026-12-09T03:00:00.000Z',
         version: 3,
         deletedAt: null,
-      },
+      }),
       previousStatus: 'in_review',
       requestId: 'req-2',
     });
@@ -240,21 +240,23 @@ describe('MongoListViewProjector', () => {
       { session },
     );
 
-    await projector.onProjectManagerChanged({
-      id: 'p1',
-      key: 'PRJ',
-      name: 'Alpha',
-      status: 'active',
-      managerId: 'pm-new',
-      managerAssignedBy: 'admin',
-      managerAssignedAt: '2026-12-09T04:00:00.000Z',
-      members: [],
-      createdBy: 'pm-1',
-      createdAt: '2026-12-09T00:00:00.000Z',
-      updatedAt: '2026-12-09T04:00:00.000Z',
-      version: 4,
-      deletedAt: null,
-    });
+    await projector.onProjectManagerChanged(
+      Project.reconstitute({
+        id: 'p1',
+        key: 'PRJ',
+        name: 'Alpha',
+        status: 'active',
+        managerId: 'pm-new',
+        managerAssignedBy: 'admin',
+        managerAssignedAt: '2026-12-09T04:00:00.000Z',
+        members: [],
+        createdBy: 'pm-1',
+        createdAt: '2026-12-09T00:00:00.000Z',
+        updatedAt: '2026-12-09T04:00:00.000Z',
+        version: 4,
+        deletedAt: null,
+      }),
+    );
     expect(taskCollection.updateMany).toHaveBeenCalledTimes(1);
     expect(taskCollection.updateMany).toHaveBeenCalledWith(
       { projectId: 'p1' },

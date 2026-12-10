@@ -1,5 +1,16 @@
+import {
+  TimeEntryMapper,
+  TimesheetMapper,
+  type EntryRow,
+  type SheetRow,
+} from '../persistence-mapper';
+import {
+  TimeEntryPersistenceEntity,
+  TimesheetPersistenceEntity,
+} from './time-tracking-persistence.entity';
+import { persistenceModel } from '../persistence-model';
 import { paginate, type UnitOfWork } from '@lib-infrastructure/database';
-import { Schema, type Connection, type Model } from 'mongoose';
+import { type Connection, type Model } from 'mongoose';
 import {
   fail,
   type TimeEntry,
@@ -18,95 +29,6 @@ import {
   timesheetListSpec,
 } from '../../../../bootstrap/list-specs';
 
-type EntryRow = Omit<TimeEntry, 'id'> & { _id: string };
-type SheetRow = Omit<Timesheet, 'id'> & { _id: string; editSeq?: number };
-
-const entrySchema = new Schema<EntryRow>(
-  {
-    _id: String,
-    userId: { type: String, required: true },
-    projectId: String,
-    taskId: { type: String, required: true },
-    workDate: { type: String, required: true },
-    weekStart: String,
-    durationMinutes: Number,
-    note: String,
-    billable: Boolean,
-    createdBy: String,
-    idempotencyKey: String,
-    createdAt: Date,
-    updatedAt: Date,
-    approval: {
-      type: new Schema(
-        { approvedAt: Date, approvedBy: String, approvedMinutes: Number },
-        { _id: false },
-      ),
-      default: null,
-    },
-    original: {
-      type: new Schema(
-        { durationMinutes: Number, taskId: String, workDate: String },
-        { _id: false },
-      ),
-      default: null,
-    },
-    addedBySm: { type: Boolean, default: false },
-    editedBySm: { type: Boolean, default: false },
-    pendingChange: { type: Boolean, default: false },
-    deletedAt: Date,
-    deletedBy: String,
-    version: Number,
-  },
-  { collection: 'time_entries', versionKey: false },
-);
-entrySchema.index({ userId: 1, workDate: 1, _id: 1 });
-entrySchema.index({ projectId: 1, workDate: 1, _id: 1 });
-entrySchema.index({ projectId: 1, userId: 1, workDate: 1, _id: 1 });
-entrySchema.index({ projectId: 1, weekStart: 1 });
-entrySchema.index(
-  { createdBy: 1, idempotencyKey: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
-  },
-);
-
-const sheetSchema = new Schema<SheetRow>(
-  {
-    _id: String,
-    projectId: { type: String, required: true },
-    weekStart: { type: String, required: true },
-    status: String,
-    round: { type: Number, default: 0 },
-    includeApproved: { type: Boolean, default: false },
-    roundEntryIds: { type: [String], default: undefined },
-    submittedBy: String,
-    submittedAt: Date,
-    reviewedBy: String,
-    reviewedAt: Date,
-    reviewNote: String,
-    currentApprovalRequestId: String,
-    decidedRequestIds: { type: [String], default: undefined },
-    reservationRequestId: String,
-    editSeq: Number,
-    createdAt: Date,
-    updatedAt: Date,
-    version: Number,
-  },
-  { collection: 'timesheets', versionKey: false },
-);
-sheetSchema.index({ projectId: 1, weekStart: 1 }, { unique: true });
-sheetSchema.index({ projectId: 1, weekStart: 1, _id: 1 });
-sheetSchema.index({ projectId: 1, status: 1, weekStart: 1, _id: 1 });
-
-function entryOf(row: EntryRow): TimeEntry {
-  const { _id, ...rest } = row;
-  return { ...rest, id: _id };
-}
-function sheetOf(row: SheetRow): Timesheet {
-  const { _id, editSeq: _editSeq, ...rest } = row;
-  return { ...rest, id: _id };
-}
 function duplicate(error: unknown): boolean {
   return (
     typeof error === 'object' &&
@@ -140,12 +62,8 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
     private readonly uow?: Pick<UnitOfWork, 'currentSession'>,
   ) {
     super();
-    this.entryModel =
-      (connection.models.TimeTrackingEntry as Model<EntryRow>) ??
-      connection.model<EntryRow>('TimeTrackingEntry', entrySchema);
-    this.sheetModel =
-      (connection.models.TimeTrackingSheet as Model<SheetRow>) ??
-      connection.model<SheetRow>('TimeTrackingSheet', sheetSchema);
+    this.entryModel = persistenceModel(connection, TimeEntryPersistenceEntity);
+    this.sheetModel = persistenceModel(connection, TimesheetPersistenceEntity);
   }
   getEntryModel(): Model<EntryRow> {
     return this.entryModel;
@@ -169,7 +87,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       .session(this.session())
       .lean()
       .exec();
-    return row ? entryOf(row) : null;
+    return row ? TimeEntryMapper.toDomain(row) : null;
   }
   async idempotentEntry(userId: string, key: string) {
     const row = await this.entryModel
@@ -177,7 +95,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       .session(this.session())
       .lean()
       .exec();
-    return row ? entryOf(row) : null;
+    return row ? TimeEntryMapper.toDomain(row) : null;
   }
   async entries(filter: EntryFilter) {
     const rows = await this.entryModel
@@ -191,7 +109,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       .session(this.session())
       .lean()
       .exec();
-    return rows.map(entryOf);
+    return rows.map(TimeEntryMapper.toDomain);
   }
   async listMyEntries(
     userId: string,
@@ -209,7 +127,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       baseScope: { userId, deletedAt: null },
       routeScope: { route: 'my-time-entries' },
       filter: { workDate: { $gte: filter.from, $lte: filter.to } },
-      map: entryOf,
+      map: TimeEntryMapper.toDomain,
     });
   }
   async listProjectEntries(
@@ -231,11 +149,11 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
         ...(filter.userId ? { userId: filter.userId } : {}),
         workDate: { $gte: filter.from, $lte: filter.to },
       },
-      map: entryOf,
+      map: TimeEntryMapper.toDomain,
     });
   }
   async createEntry(entry: TimeEntry) {
-    const { id, ...rest } = entry;
+    const { _id: id, ...rest } = TimeEntryMapper.toPersistence(entry);
     const session = this.uow?.currentSession();
     try {
       await this.entryModel.create(
@@ -255,7 +173,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
     }
   }
   async updateEntry(entry: TimeEntry, expectedVersion?: number) {
-    const { id, ...rest } = entry;
+    const { _id: id, ...rest } = TimeEntryMapper.toPersistence(entry);
     const session = this.session() ?? undefined;
     const filter: Record<string, unknown> = {
       _id: id,
@@ -319,6 +237,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       fail('TIME_ENTRY_NOT_FOUND');
     }
   }
+  // The conditional guard write enforces the submitted-week invariant against concurrent member mutations.
   async lockWeekForMemberWrite(
     projectId: string,
     weekStart: string,
@@ -370,7 +289,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       .session(this.session())
       .lean()
       .exec();
-    return row ? sheetOf(row) : null;
+    return row ? TimesheetMapper.toDomain(row) : null;
   }
   async sheet(id: string) {
     const row = await this.sheetModel
@@ -378,7 +297,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       .session(this.session())
       .lean()
       .exec();
-    return row ? sheetOf(row) : null;
+    return row ? TimesheetMapper.toDomain(row) : null;
   }
   async sheets(filter: SheetFilter): Promise<Page<Timesheet>> {
     return paginate<Timesheet, SheetRow>(this.sheetModel, {
@@ -403,11 +322,11 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
         ...(filter.status ? { status: filter.status } : {}),
         ...(filter.weekStart ? { weekStart: filter.weekStart } : {}),
       },
-      map: sheetOf,
+      map: TimesheetMapper.toDomain,
     });
   }
   async saveSheet(sheet: Timesheet, expectedVersion: number) {
-    const { id, ...rest } = sheet;
+    const { _id: id, ...rest } = TimesheetMapper.toPersistence(sheet);
     const session = this.uow?.currentSession();
     if (expectedVersion === 0) {
       const upgraded = await this.sheetModel
@@ -457,6 +376,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       .exec();
     return result.matchedCount === 1;
   }
+  // The conditional editSeq write serializes SM edits with reservation attachment.
   async lockSheetForEdit(sheetId: string) {
     const result = await this.sheetModel
       .updateOne(
@@ -474,6 +394,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
       .exec();
     return result.matchedCount === 1;
   }
+  // Request and status predicates enforce round ownership atomically inside the reservation transaction.
   async attachReservation(sheetId: string, requestId: string) {
     const result = await this.sheetModel
       .updateOne(

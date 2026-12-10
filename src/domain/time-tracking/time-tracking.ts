@@ -1,3 +1,4 @@
+import { copyState } from '../snapshot';
 import type { Actor } from '../actor';
 import type { ProjectAccess } from '../project/project-access';
 export type { Actor } from '../actor';
@@ -25,7 +26,7 @@ export interface EntryApproval {
   approvedBy: string;
   approvedMinutes: number;
 }
-export interface TimeEntry {
+export interface TimeEntryState {
   id: string;
   userId: string;
   projectId: string;
@@ -49,14 +50,178 @@ export interface TimeEntry {
   deletedBy?: string;
   version?: number;
 }
-export interface Timesheet {
+
+export class TimeEntry {
+  readonly #state: TimeEntryState;
+
+  get id(): TimeEntryState['id'] {
+    return this.#state.id;
+  }
+  get userId(): TimeEntryState['userId'] {
+    return this.#state.userId;
+  }
+  get projectId(): TimeEntryState['projectId'] {
+    return this.#state.projectId;
+  }
+  get taskId(): TimeEntryState['taskId'] {
+    return this.#state.taskId;
+  }
+  get workDate(): TimeEntryState['workDate'] {
+    return this.#state.workDate;
+  }
+  get weekStart(): TimeEntryState['weekStart'] {
+    return this.#state.weekStart;
+  }
+  get durationMinutes(): TimeEntryState['durationMinutes'] {
+    return this.#state.durationMinutes;
+  }
+  get note(): TimeEntryState['note'] {
+    return this.#state.note;
+  }
+  get billable(): TimeEntryState['billable'] {
+    return this.#state.billable;
+  }
+  get createdBy(): TimeEntryState['createdBy'] {
+    return this.#state.createdBy;
+  }
+  get idempotencyKey(): TimeEntryState['idempotencyKey'] {
+    return this.#state.idempotencyKey;
+  }
+  get createdAt(): TimeEntryState['createdAt'] {
+    return copyState(this.#state.createdAt);
+  }
+  get updatedAt(): TimeEntryState['updatedAt'] {
+    return copyState(this.#state.updatedAt);
+  }
+  get approval(): TimeEntryState['approval'] {
+    return copyState(this.#state.approval);
+  }
+  get original(): TimeEntryState['original'] {
+    return copyState(this.#state.original);
+  }
+  get addedBySm(): TimeEntryState['addedBySm'] {
+    return this.#state.addedBySm;
+  }
+  get editedBySm(): TimeEntryState['editedBySm'] {
+    return this.#state.editedBySm;
+  }
+  get pendingChange(): TimeEntryState['pendingChange'] {
+    return this.#state.pendingChange;
+  }
+  get deletedAt(): TimeEntryState['deletedAt'] {
+    return copyState(this.#state.deletedAt);
+  }
+  get deletedBy(): TimeEntryState['deletedBy'] {
+    return this.#state.deletedBy;
+  }
+  get version(): TimeEntryState['version'] {
+    return this.#state.version;
+  }
+
+  private constructor(state: TimeEntryState) {
+    this.#state = copyState(state);
+  }
+  static reconstitute(state: TimeEntryState): TimeEntry {
+    return new TimeEntry(state);
+  }
+  static create(state: TimeEntryState): TimeEntry {
+    return new TimeEntry(state);
+  }
+  toSnapshot(): TimeEntryState {
+    return copyState(this.#state);
+  }
+
+  static requireTaskDuration(
+    input: Pick<TimeEntryState, 'taskId' | 'durationMinutes'>,
+  ): void {
+    if (!input.taskId) fail('TASK_REQUIRED');
+    requireQuarterHours(input.durationMinutes);
+  }
+  static requireNotFuture(workDate: string, today: string): void {
+    if (workDate > today) fail('FUTURE_WORK_DATE');
+  }
+  static requireDailyLimit(
+    entries: TimeEntry[],
+    minutes: number,
+    excludeId?: string,
+  ): void {
+    const others = entries.filter(
+      (entry) => !entry.deletedAt && entry.id !== excludeId,
+    );
+    if (sumMinutes(others) + minutes > MAX_ENTRY_MINUTES)
+      fail('DAILY_LIMIT_EXCEEDED');
+  }
+  requireMemberOwned(actor: Actor): void {
+    if (this.userId !== actor.userId) fail('TIME_ENTRY_NOT_FOUND');
+    if (isReviewedBySm(this)) fail('ENTRY_REVIEWED_BY_SM');
+  }
+  reviseByMember(
+    patch: Partial<
+      Pick<
+        TimeEntryState,
+        'taskId' | 'workDate' | 'durationMinutes' | 'note' | 'billable'
+      >
+    >,
+    now: Date,
+  ): TimeEntry {
+    const merged = { ...this.toSnapshot(), ...patch };
+    return TimeEntry.reconstitute({
+      ...merged,
+      original: snapshotOf(merged),
+      weekStart: weekOf(merged.workDate),
+      updatedAt: now,
+      version: (this.version ?? 1) + 1,
+    });
+  }
+  reviseByReviewer(
+    patch: Partial<
+      Pick<
+        TimeEntryState,
+        'taskId' | 'workDate' | 'durationMinutes' | 'note' | 'billable'
+      >
+    >,
+    now: Date,
+  ): TimeEntry {
+    return TimeEntry.reconstitute({
+      ...this.toSnapshot(),
+      ...patch,
+      updatedAt: now,
+      version: (this.version ?? 1) + 1,
+      original: this.original ?? (this.addedBySm ? null : snapshotOf(this)),
+      editedBySm: true,
+      pendingChange: Boolean(this.approval),
+    });
+  }
+  deleteByReviewer(actorId: string, now: Date): TimeEntry {
+    const next = this.reviseByReviewer({}, now).toSnapshot();
+    next.deletedAt = now;
+    next.deletedBy = actorId;
+    delete next.idempotencyKey;
+    return TimeEntry.reconstitute(next);
+  }
+  approve(actorId: string, approvedAt: Date, now: Date): TimeEntry {
+    return TimeEntry.reconstitute({
+      ...this.toSnapshot(),
+      approval: {
+        approvedAt,
+        approvedBy: actorId,
+        approvedMinutes: this.deletedAt ? 0 : this.durationMinutes,
+      },
+      pendingChange: false,
+      updatedAt: now,
+      version: (this.version ?? 1) + 1,
+    });
+  }
+}
+
+export interface TimesheetState {
   id: string;
   projectId: string;
   weekStart: string;
   status: TimesheetStatus;
   round?: number;
   includeApproved?: boolean;
-  roundEntryIds?: string[];
+  roundEntryIds?: readonly string[];
   /** The project manager who submitted it. */
   submittedBy?: string;
   submittedAt?: Date;
@@ -66,15 +231,224 @@ export interface Timesheet {
   /** Request id of the current approval round, recorded on approval_request.created. */
   currentApprovalRequestId?: string;
   /** Durable set of approval request ids already decided for this sheet. */
-  decidedRequestIds?: string[];
+  decidedRequestIds?: readonly string[];
   /** Request id of the budget reservation currently attached (blocks SM edits). */
   reservationRequestId?: string;
   createdAt: Date;
   updatedAt: Date;
   version: number;
 }
+
+export class Timesheet {
+  readonly #state: TimesheetState;
+
+  get id(): TimesheetState['id'] {
+    return this.#state.id;
+  }
+  get projectId(): TimesheetState['projectId'] {
+    return this.#state.projectId;
+  }
+  get weekStart(): TimesheetState['weekStart'] {
+    return this.#state.weekStart;
+  }
+  get status(): TimesheetState['status'] {
+    return this.#state.status;
+  }
+  get round(): TimesheetState['round'] {
+    return this.#state.round;
+  }
+  get includeApproved(): TimesheetState['includeApproved'] {
+    return this.#state.includeApproved;
+  }
+  get roundEntryIds(): TimesheetState['roundEntryIds'] {
+    return copyState(this.#state.roundEntryIds);
+  }
+  get submittedBy(): TimesheetState['submittedBy'] {
+    return this.#state.submittedBy;
+  }
+  get submittedAt(): TimesheetState['submittedAt'] {
+    return copyState(this.#state.submittedAt);
+  }
+  get reviewedBy(): TimesheetState['reviewedBy'] {
+    return this.#state.reviewedBy;
+  }
+  get reviewedAt(): TimesheetState['reviewedAt'] {
+    return copyState(this.#state.reviewedAt);
+  }
+  get reviewNote(): TimesheetState['reviewNote'] {
+    return this.#state.reviewNote;
+  }
+  get currentApprovalRequestId(): TimesheetState['currentApprovalRequestId'] {
+    return this.#state.currentApprovalRequestId;
+  }
+  get decidedRequestIds(): TimesheetState['decidedRequestIds'] {
+    return copyState(this.#state.decidedRequestIds);
+  }
+  get reservationRequestId(): TimesheetState['reservationRequestId'] {
+    return this.#state.reservationRequestId;
+  }
+  get createdAt(): TimesheetState['createdAt'] {
+    return copyState(this.#state.createdAt);
+  }
+  get updatedAt(): TimesheetState['updatedAt'] {
+    return copyState(this.#state.updatedAt);
+  }
+  get version(): TimesheetState['version'] {
+    return this.#state.version;
+  }
+
+  private constructor(state: TimesheetState) {
+    this.#state = copyState(state);
+  }
+  static reconstitute(state: TimesheetState): Timesheet {
+    return new Timesheet(state);
+  }
+  static create(state: TimesheetState): Timesheet {
+    return new Timesheet(state);
+  }
+  toSnapshot(): TimesheetState {
+    return copyState(this.#state);
+  }
+
+  static submit(
+    stored: Timesheet | null,
+    input: {
+      id: string;
+      projectId: string;
+      weekStart: string;
+      includeApproved: boolean;
+      actor: Actor;
+      project: ProjectFacts;
+      entries: TimeEntry[];
+      now: Date;
+    },
+  ): Timesheet {
+    const {
+      id,
+      projectId,
+      weekStart,
+      includeApproved,
+      actor,
+      project,
+      entries,
+      now,
+    } = input;
+    // BT-D3: only the project manager submits; nobody reviews their own project (BT-D9).
+    if (actor.userId !== project.managerId) fail('NOT_PROJECT_MANAGER');
+    if (project.status !== 'active') fail('PROJECT_ARCHIVED');
+    requireUnlocked(stored?.status);
+    transition(stored?.status ?? 'draft', 'submitted');
+    const roundEntries = entries.filter((entry) =>
+      eligibleForRound(entry, includeApproved),
+    );
+    if (!roundEntries.length) fail('TIMESHEET_EMPTY');
+    return Timesheet.create({
+      id,
+      projectId,
+      weekStart,
+      status: 'submitted',
+      round: (stored?.round ?? 0) + 1,
+      includeApproved,
+      roundEntryIds: roundEntries.map((entry) => entry.id),
+      submittedBy: actor.userId,
+      submittedAt: now,
+      ...(stored?.decidedRequestIds?.length
+        ? { decidedRequestIds: [...stored.decidedRequestIds] }
+        : {}),
+      createdAt: stored?.createdAt ?? now,
+      updatedAt: now,
+      version: (stored?.version ?? 0) + 1,
+    });
+  }
+  canAcceptRequest(requestId: string): boolean {
+    return (
+      this.status === 'submitted' &&
+      !this.decidedRequestIds?.includes(requestId) &&
+      (!this.currentApprovalRequestId ||
+        this.currentApprovalRequestId === requestId) &&
+      (!this.reservationRequestId || this.reservationRequestId === requestId)
+    );
+  }
+  requireReviewer(actor: Actor, project: ProjectFacts): void {
+    if (!canReviewTimesheet(actor)) fail('FORBIDDEN');
+    if (
+      project.managerId === actor.userId ||
+      project.members.some((member) => member.userId === actor.userId)
+    )
+      fail('REVIEWER_IS_PARTICIPANT');
+    if (this.status !== 'submitted') fail('TIMESHEET_NOT_SUBMITTED');
+  }
+  requireEntry(entry: TimeEntry): void {
+    if (
+      entry.projectId !== this.projectId ||
+      entry.weekStart !== this.weekStart
+    )
+      fail('TIME_ENTRY_NOT_FOUND');
+    if (!belongsToRound(entry, this)) fail('ENTRY_OUTSIDE_ROUND');
+  }
+  requireInWeek(workDate: string): void {
+    if (workDate < this.weekStart || workDate > addDays(this.weekStart, 6))
+      fail('WORK_DATE_OUTSIDE_WEEK');
+  }
+  includeEntry(entryId: string): Timesheet {
+    return Timesheet.reconstitute({
+      ...this.toSnapshot(),
+      roundEntryIds: [...(this.roundEntryIds ?? []), entryId],
+      version: this.version + 1,
+    });
+  }
+  roundBreakdown(entries: TimeEntry[]) {
+    let unapprovedMinutes = 0,
+      approvedMinutes = 0,
+      currentApprovedMinutes = 0;
+    for (const entry of entries.filter((entry) =>
+      belongsToRound(entry, this),
+    )) {
+      const current = entry.deletedAt ? 0 : entry.durationMinutes;
+      if (entry.approval) {
+        approvedMinutes += entry.approval.approvedMinutes;
+        currentApprovedMinutes += current;
+      } else unapprovedMinutes += current;
+    }
+    return {
+      unapprovedMinutes,
+      approvedMinutes,
+      currentApprovedMinutes,
+      approvedDeltaMinutes: currentApprovedMinutes - approvedMinutes,
+    };
+  }
+  decide(
+    input: {
+      requestId: string;
+      decision: 'approved' | 'rejected';
+      decidedBy: string;
+      note?: string;
+    },
+    reviewedAt: Date,
+    now: Date,
+  ): Timesheet {
+    transition(this.status, input.decision);
+    const next = {
+      ...this.toSnapshot(),
+      status: input.decision,
+      reviewedBy: input.decidedBy,
+      reviewedAt,
+      decidedRequestIds: this.decidedRequestIds?.includes(input.requestId)
+        ? [...this.decidedRequestIds]
+        : [...(this.decidedRequestIds ?? []), input.requestId],
+      updatedAt: now,
+      version: this.version + 1,
+    };
+    if (input.note !== undefined) next.reviewNote = input.note;
+    else delete next.reviewNote;
+    delete next.reservationRequestId;
+    delete next.currentApprovalRequestId;
+    return Timesheet.reconstitute(next);
+  }
+}
+
 export type ReservationStatus = 'guarded' | 'held' | 'committed' | 'released';
-export interface BudgetReservation {
+export interface BudgetReservationState {
   requestId: string;
   projectId: string;
   timesheetId: string;
@@ -83,6 +457,79 @@ export interface BudgetReservation {
   createdAt: Date;
   expiresAt: Date;
 }
+
+export class BudgetReservation {
+  readonly #state: BudgetReservationState;
+
+  get requestId(): BudgetReservationState['requestId'] {
+    return this.#state.requestId;
+  }
+  get projectId(): BudgetReservationState['projectId'] {
+    return this.#state.projectId;
+  }
+  get timesheetId(): BudgetReservationState['timesheetId'] {
+    return this.#state.timesheetId;
+  }
+  get minutes(): BudgetReservationState['minutes'] {
+    return this.#state.minutes;
+  }
+  get status(): BudgetReservationState['status'] {
+    return this.#state.status;
+  }
+  get createdAt(): BudgetReservationState['createdAt'] {
+    return copyState(this.#state.createdAt);
+  }
+  get expiresAt(): BudgetReservationState['expiresAt'] {
+    return copyState(this.#state.expiresAt);
+  }
+
+  private constructor(state: BudgetReservationState) {
+    this.#state = copyState(state);
+  }
+  static reconstitute(state: BudgetReservationState): BudgetReservation {
+    return new BudgetReservation(state);
+  }
+  static create(state: BudgetReservationState): BudgetReservation {
+    return new BudgetReservation(state);
+  }
+  toSnapshot(): BudgetReservationState {
+    return copyState(this.#state);
+  }
+
+  get id(): string {
+    return this.requestId;
+  }
+  hold(): BudgetReservation {
+    return BudgetReservation.reconstitute({
+      ...this.toSnapshot(),
+      status: 'held',
+    });
+  }
+  guard(): BudgetReservation {
+    return BudgetReservation.reconstitute({
+      ...this.toSnapshot(),
+      status: 'guarded',
+      minutes: 0,
+    });
+  }
+  canSettle(to: 'committed' | 'released'): boolean {
+    return (
+      this.status === 'held' || (to === 'released' && this.status === 'guarded')
+    );
+  }
+  settle(to: 'committed' | 'released'): BudgetReservation | null {
+    return this.canSettle(to)
+      ? BudgetReservation.reconstitute({ ...this.toSnapshot(), status: to })
+      : null;
+  }
+  commitWithoutHold(): BudgetReservation {
+    return BudgetReservation.reconstitute({
+      ...this.toSnapshot(),
+      status: 'committed',
+    });
+  }
+}
+
 export interface BudgetSnapshot {
   projectId: string;
   budgetMinutes: number | null;

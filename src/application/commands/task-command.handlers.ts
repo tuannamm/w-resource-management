@@ -4,7 +4,7 @@ import {
   canManageProject,
   isParticipant,
 } from '../../domain/project/project-access';
-import type { Task } from '../../domain/task/task';
+import { Task } from '../../domain/task/task';
 import { changeTaskStatus } from '../../domain/task/task-status';
 import {
   noopListViewProjector,
@@ -109,7 +109,7 @@ export class CreateTaskHandler {
           throw createProjectTaskLockConflictError();
         }
         const now = this.clock.now();
-        const task: Task = {
+        const task = Task.create({
           ...input,
           id: this.ids.next(),
           projectId,
@@ -125,7 +125,7 @@ export class CreateTaskHandler {
           updatedAt: now,
           version: 1,
           deletedAt: null,
-        };
+        });
         await this.tasks.create(task);
         await this.listViews.onTaskCreated(task, project);
         if (task.assigneeId !== null) {
@@ -176,7 +176,7 @@ export class UpdateTaskHandler {
         throw createProjectTaskLockConflictError();
       }
       const { version, ...patch } = input;
-      Object.assign(task, patch);
+      task.update(patch);
       await saveTask(this.tasks, this.clock, task, version);
       await this.listViews.onTaskUpdated(task);
       return taskView(task, project);
@@ -215,9 +215,6 @@ export class ChangeTaskStatusHandler {
         if (!locked) {
           throw createProjectManagerLockConflictError();
         }
-        delete task.reviewedBy;
-        delete task.reviewedAt;
-        delete task.reviewNote;
       } else {
         const locked = await this.projects.lockActiveForTask(project.id, {
           expectedVersion: project.version,
@@ -226,7 +223,7 @@ export class ChangeTaskStatusHandler {
           throw createProjectTaskLockConflictError();
         }
       }
-      task.status = status;
+      task.changeStatus(status);
       await saveTask(this.tasks, this.clock, task, version);
       await this.listViews.onTaskStatusChanged(task, previousStatus);
       if (status === 'in_review') {
@@ -285,7 +282,7 @@ export class AssignTaskHandler {
       if (!locked) {
         throw createProjectTaskLockConflictError();
       }
-      task.assigneeId = assigneeId;
+      task.assign(assigneeId);
       await saveTask(this.tasks, this.clock, task);
       await this.listViews.onTaskAssigned(task);
       if (assigneeId !== null) {
@@ -327,7 +324,7 @@ export class DeleteTaskHandler {
       if (!locked) {
         throw createProjectTaskLockConflictError();
       }
-      task.deletedAt = this.clock.now();
+      task.delete(this.clock.now());
       await saveTask(this.tasks, this.clock, task);
       await this.listViews.onTaskDeleted(task);
       return null;

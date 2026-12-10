@@ -1,3 +1,5 @@
+import { Task } from '../../domain/task/task';
+import { Project } from '../../domain/project/project';
 import {
   buildProjectListViewRecord,
   buildTaskListViewRecord,
@@ -9,10 +11,8 @@ import {
   toProjectListItem,
   toTaskListItem,
 } from './list-view.mappers';
-import type { Project } from '../../domain/project/project';
-import type { Task } from '../../domain/task/task';
 
-const baseProject: Project = {
+const baseProject: Project = Project.reconstitute({
   id: 'proj-1',
   key: 'PRJ',
   name: 'Core Platform',
@@ -30,9 +30,9 @@ const baseProject: Project = {
   updatedAt: '2026-12-05T10:00:00.000Z',
   version: 3,
   deletedAt: null,
-};
+});
 
-const baseTask: Task = {
+const baseTask: Task = Task.reconstitute({
   id: 'task-1',
   projectId: 'proj-1',
   number: 7,
@@ -48,7 +48,7 @@ const baseTask: Task = {
   updatedAt: '2026-12-06T12:00:00.000Z',
   version: 4,
   deletedAt: null,
-};
+});
 
 describe('list-view mappers', () => {
   it('deduplicates participantIds with manager first', () => {
@@ -111,29 +111,31 @@ describe('list-view mappers', () => {
       'Member One',
       { pending: true, requestId: 'req-1', approverIds: ['pm-1'] },
     );
-    expect(record).toEqual({
-      id: 'task-1',
-      projectId: 'proj-1',
-      projectKey: 'PRJ',
-      projectName: 'Core Platform',
-      key: 'PRJ-7',
-      number: 7,
-      title: 'Implement read model',
-      status: 'in_review',
-      priority: 'high',
-      dueDate: '2026-12-15',
-      assigneeId: 'mem-1',
-      assigneeName: 'Member One',
-      participantIds: ['pm-1', 'mem-1', 'mem-2'],
-      approval: {
-        pending: true,
-        requestId: 'req-1',
-        approverIds: ['pm-1'],
-      },
-      updatedAt: '2026-12-06T12:00:00.000Z',
-      createdAt: '2026-12-02T00:00:00.000Z',
-      sourceVersion: 4,
-    });
+    expect(record).toEqual(
+      Task.reconstitute({
+        id: 'task-1',
+        projectId: 'proj-1',
+        projectKey: 'PRJ',
+        projectName: 'Core Platform',
+        key: 'PRJ-7',
+        number: 7,
+        title: 'Implement read model',
+        status: 'in_review',
+        priority: 'high',
+        dueDate: '2026-12-15',
+        assigneeId: 'mem-1',
+        assigneeName: 'Member One',
+        participantIds: ['pm-1', 'mem-1', 'mem-2'],
+        approval: {
+          pending: true,
+          requestId: 'req-1',
+          approverIds: ['pm-1'],
+        },
+        updatedAt: '2026-12-06T12:00:00.000Z',
+        createdAt: '2026-12-02T00:00:00.000Z',
+        sourceVersion: 4,
+      }),
+    );
 
     const item = toTaskListItem(record);
     expect(item).not.toHaveProperty('participantIds');
@@ -142,7 +144,7 @@ describe('list-view mappers', () => {
     expect(item.approval).not.toHaveProperty('requestId');
 
     const unassigned = buildTaskListViewRecord(
-      { ...baseTask, assigneeId: null, dueDate: undefined },
+      Task.reconstitute({ ...baseTask, assigneeId: null, dueDate: undefined }),
       baseProject,
       null,
       null,

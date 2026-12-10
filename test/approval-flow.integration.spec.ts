@@ -1,3 +1,4 @@
+import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import {
@@ -565,7 +566,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       }),
     );
     await projects.save(
-      {
+      Project.reconstitute({
         ...(await projects.find(project.id))!,
         members: [
           {
@@ -575,7 +576,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
           },
         ],
         version: 2,
-      },
+      }),
       1,
     );
     const task = await commandBus.execute(

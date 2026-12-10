@@ -1,6 +1,5 @@
 import {
   addDays,
-  eligibleForRound,
   canSeeProject,
   fail,
   isParticipant,
@@ -9,8 +8,8 @@ import {
   snapshotOf,
   transition,
   weekOf,
-  type Timesheet,
-  type TimeEntry,
+  Timesheet,
+  TimeEntry,
 } from '../../domain/time-tracking/time-tracking';
 import type {
   ApprovalRevisionPort,
@@ -71,23 +70,25 @@ export class CreateTimeEntryHandler {
         );
         const now = this.clock.now();
         const weekStart = weekOf(input.workDate);
-        const created = await this.repository.createEntry({
-          ...input,
-          id: this.ids.next(),
-          userId: actor.userId,
-          createdBy: actor.userId,
-          billable: input.billable ?? false,
-          weekStart,
-          ...(key ? { idempotencyKey: key } : {}),
-          createdAt: now,
-          updatedAt: now,
-          version: 1,
-          approval: null,
-          original: snapshotOf(input),
-          addedBySm: false,
-          editedBySm: false,
-          pendingChange: false,
-        });
+        const created = await this.repository.createEntry(
+          TimeEntry.create({
+            ...input,
+            id: this.ids.next(),
+            userId: actor.userId,
+            createdBy: actor.userId,
+            billable: input.billable ?? false,
+            weekStart,
+            ...(key ? { idempotencyKey: key } : {}),
+            createdAt: now,
+            updatedAt: now,
+            version: 1,
+            approval: null,
+            original: snapshotOf(input),
+            addedBySm: false,
+            editedBySm: false,
+            pendingChange: false,
+          }),
+        );
         await this.repository.lockWeekForMemberWrite(
           input.projectId,
           weekStart,
@@ -120,7 +121,7 @@ export class UpdateTimeEntryHandler {
     return this.uow.run(async () => {
       const old = await requireOwnedEntry(this.repository, actor, id);
       await requireWeekUnlocked(this.repository, old.projectId, old.weekStart);
-      const merged: TimeEntry = { ...old, ...patch };
+      const merged = { ...old.toSnapshot(), ...patch };
       await validateMemberEntry(
         this.repository,
         this.facts,
@@ -131,13 +132,7 @@ export class UpdateTimeEntryHandler {
       );
       const now = this.clock.now();
       const newWeekStart = weekOf(merged.workDate);
-      const next: TimeEntry = {
-        ...merged,
-        original: snapshotOf(merged),
-        weekStart: newWeekStart,
-        updatedAt: now,
-        version: (old.version ?? 1) + 1,
-      };
+      const next = old.reviseByMember(patch, now);
       await this.repository.updateEntry(next, old.version ?? 1);
       const weeks =
         newWeekStart === old.weekStart
@@ -216,28 +211,17 @@ export class SubmitTimesheetHandler {
         to: addDays(weekStart, 6),
         includeDeleted: true,
       });
-      const roundEntries = entries.filter((entry) =>
-        eligibleForRound(entry, includeApproved),
-      );
-      if (roundEntries.length === 0) fail('TIMESHEET_EMPTY');
       const now = this.clock.now();
-      const sheet: Timesheet = {
+      const sheet = Timesheet.submit(stored, {
         id: stored?.id ?? this.ids.next(),
         projectId,
         weekStart,
-        status: 'submitted',
-        round: (stored?.round ?? 0) + 1,
         includeApproved,
-        roundEntryIds: roundEntries.map((entry) => entry.id),
-        submittedBy: actor.userId,
-        submittedAt: now,
-        ...(stored?.decidedRequestIds?.length
-          ? { decidedRequestIds: [...stored.decidedRequestIds] }
-          : {}),
-        createdAt: stored?.createdAt ?? now,
-        updatedAt: now,
-        version: (stored?.version ?? 0) + 1,
-      };
+        actor,
+        project,
+        entries,
+        now,
+      });
       await this.repository.saveSheet(sheet, stored?.version ?? 0);
       const scopeRevision =
         await this.revisions.nextApprovalRevision(projectId);

@@ -1,5 +1,5 @@
 import { DomainError } from '../domain/errors/domain-error';
-import type { Project } from '../domain/project/project';
+import { Project } from '../domain/project/project';
 import type { Actor } from '../domain/project/project-access';
 import {
   canEditTask,
@@ -39,10 +39,7 @@ export const canReadAll = (actor: Actor) =>
   actor.permissions.has('projects:read-all') ||
   actor.permissions.has('projects:manage-all');
 export function checkDates(startDate?: string, endDate?: string) {
-  if (startDate && endDate && endDate < startDate)
-    fail('VALIDATION_ERROR', 'End date must not precede start date', {
-      fields: ['endDate'],
-    });
+  Project.requireDates(startDate, endDate);
 }
 
 export async function loadProject(
@@ -105,8 +102,7 @@ export async function saveProject(
 ) {
   checkVersion(project.version, requested);
   const previous = project.version;
-  project.version++;
-  project.updatedAt = clock.now();
+  project.advanceVersion(clock.now());
   if (!(await projects.save(project, previous)))
     fail('CONCURRENT_UPDATE', 'Resource was modified');
 }
@@ -119,8 +115,7 @@ export async function saveTask(
 ) {
   checkVersion(task.version, requested);
   const previous = task.version;
-  task.version++;
-  task.updatedAt = clock.now();
+  task.advanceVersion(clock.now());
   if (!(await tasks.save(task, previous)))
     fail('CONCURRENT_UPDATE', 'Resource was modified');
 }

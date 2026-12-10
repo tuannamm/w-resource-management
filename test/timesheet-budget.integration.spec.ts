@@ -1,3 +1,7 @@
+import { TimeEntry } from '../src/domain/time-tracking/time-tracking';
+import { BudgetReservation } from '../src/domain/time-tracking/time-tracking';
+import { Timesheet } from '../src/domain/time-tracking/time-tracking';
+import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import {
@@ -38,7 +42,6 @@ import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/
 import { MongooseBudgetRepository } from '../src/infrastructure/persistence/mongoose/time-tracking/mongoose-budget.repository';
 import { MongooseProjectFactsAdapter } from '../src/infrastructure/persistence/mongoose/time-tracking/mongoose-project-facts.adapter';
 import { MongooseTimeTrackingRepository } from '../src/infrastructure/persistence/mongoose/time-tracking/mongoose-time-tracking.repository';
-import type { Project } from '../src/domain/project/project';
 
 const WEEK = '2026-11-30';
 const perms = (...p: string[]) => new Set(p);
@@ -67,28 +70,32 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
     const id = randomUUID();
     const taskId = randomUUID();
     const iso = NOW.toISOString();
-    await projects.create({
-      id,
-      key: `K${id
-        .slice(0, 6)
-        .toUpperCase()
-        .replace(/[^A-Z0-9]/g, 'X')}`,
-      name: 'Budgeted',
-      status: 'active',
-      managerId: pm.userId,
-      managerAssignedBy: pm.userId,
-      managerAssignedAt: iso,
-      members: [{ userId: member.userId, addedBy: pm.userId, addedAt: iso }],
-      ...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
-      consumedMinutes: 0,
-      reservedMinutes: 0,
-      approvalRevision: 0,
-      createdBy: pm.userId,
-      createdAt: iso,
-      updatedAt: iso,
-      version: 1,
-      deletedAt: null,
-    } as Project);
+    await projects.create(
+      Project.reconstitute({
+        id,
+        key: `K${id
+          .slice(0, 6)
+          .toUpperCase()
+          .replace(/[^A-Z0-9]/g, 'X')}`,
+        name: 'Budgeted',
+        status: 'active',
+        managerId: pm.userId,
+        managerAssignedBy: pm.userId,
+        managerAssignedAt: iso,
+        members: [{ userId: member.userId, addedBy: pm.userId, addedAt: iso }],
+        ...(budgetMinutes !== undefined
+          ? Project.reconstitute({ budgetMinutes })
+          : Project.reconstitute({})),
+        consumedMinutes: 0,
+        reservedMinutes: 0,
+        approvalRevision: 0,
+        createdBy: pm.userId,
+        createdAt: iso,
+        updatedAt: iso,
+        version: 1,
+        deletedAt: null,
+      }) as Project,
+    );
     await db()
       .collection('project_list_view')
       .insertOne({
@@ -576,7 +583,13 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
         const reservation = await budget.reservation(`edit-race-${round}`);
         if (reservation) {
           const total = await uow.run(() =>
-            sheetMinutes(repo, { projectId: p.projectId, weekStart: WEEK }),
+            sheetMinutes(
+              repo,
+              Timesheet.reconstitute({
+                projectId: p.projectId,
+                weekStart: WEEK,
+              }),
+            ),
           );
           expect(reservation.minutes).toBe(total);
           if (edit.status === 'rejected')
@@ -754,101 +767,212 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
 
   describe('expiry', () => {
     it.each([
-      [60, 'not_found'], [30, 'not_found'],
-      [60, 'rejected'], [30, 'rejected'],
-    ] as const)('recovers an expired nonpositive guard at %i minutes on %s', async (minutes, status) => {
-      const p = await seedProject(300);
-      const entry = await log(p, 60);
-      const sheet = await submit(p);
-      const decide = (requestId: string) => uow.run(() => apply.execute({
-        decision: 'approved', requestId, subject: { type: 'timesheet', id: sheet.id! },
-        decidedBy: sm.userId, occurredAt: now.toISOString(),
-      }));
-      await reserve('guard-base', sheet.id!);
-      await decide('guard-base');
-      await handlers.submit.execute(new SubmitTimesheetCommand(pm, p.projectId, WEEK, true));
-      await handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: minutes }));
-      await repo.attachApprovalRequest(sheet.id!, 'guard-round');
-      expect(await reserve('guard-round', sheet.id!)).toEqual({ allowed: true });
-      const guard = await budget.reservation('guard-round');
-      expect(guard).toMatchObject({
-        requestId: 'guard-round', timesheetId: sheet.id!, projectId: p.projectId,
-        status: 'guarded', minutes: 0, createdAt: NOW,
-        expiresAt: new Date(NOW.getTime() + 24 * 60 * 60 * 1000),
-      });
-      const lookup = jest.spyOn(approvalStatus, 'status');
-      try {
-        expect(await handlers.release.execute()).toBe(0);
-        expect(lookup).not.toHaveBeenCalled();
+      [60, 'not_found'],
+      [30, 'not_found'],
+      [60, 'rejected'],
+      [30, 'rejected'],
+    ] as const)(
+      'recovers an expired nonpositive guard at %i minutes on %s',
+      async (minutes, status) => {
+        const p = await seedProject(300);
+        const entry = await log(p, 60);
+        const sheet = await submit(p);
+        const decide = (requestId: string) =>
+          uow.run(() =>
+            apply.execute({
+              decision: 'approved',
+              requestId,
+              subject: { type: 'timesheet', id: sheet.id! },
+              decidedBy: sm.userId,
+              occurredAt: now.toISOString(),
+            }),
+          );
+        await reserve('guard-base', sheet.id!);
+        await decide('guard-base');
+        await handlers.submit.execute(
+          new SubmitTimesheetCommand(pm, p.projectId, WEEK, true),
+        );
+        await handlers.reviewUpdate.execute(
+          new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+            durationMinutes: minutes,
+          }),
+        );
+        await repo.attachApprovalRequest(sheet.id!, 'guard-round');
+        expect(await reserve('guard-round', sheet.id!)).toEqual({
+          allowed: true,
+        });
+        const guard = await budget.reservation('guard-round');
+        expect(guard).toMatchObject(
+          BudgetReservation.reconstitute({
+            requestId: 'guard-round',
+            timesheetId: sheet.id!,
+            projectId: p.projectId,
+            status: 'guarded',
+            minutes: 0,
+            createdAt: NOW,
+            expiresAt: new Date(NOW.getTime() + 24 * 60 * 60 * 1000),
+          }),
+        );
+        const lookup = jest.spyOn(approvalStatus, 'status');
+        try {
+          expect(await handlers.release.execute()).toBe(0);
+          expect(lookup).not.toHaveBeenCalled();
+          now = new Date(NOW.getTime() + 25 * 60 * 60 * 1000);
+          expect(await reserve('guard-round', sheet.id!)).toEqual({
+            allowed: true,
+          });
+          expect(
+            (await budget.reservation('guard-round'))?.toSnapshot(),
+          ).toEqual(guard?.toSnapshot());
+          expect(await reserve('wrong-round', sheet.id!)).toMatchObject({
+            allowed: false,
+          });
+
+          approvalStatus.statuses.set('guard-round', 'pending');
+          expect(await handlers.release.execute()).toBe(0);
+          expect(lookup).toHaveBeenCalledWith('guard-round');
+          expect(await repo.sheet(sheet.id!)).toMatchObject({
+            reservationRequestId: 'guard-round',
+          });
+          approvalStatus.failWith = new Error(
+            'approval status RPC unavailable',
+          );
+          expect(await handlers.release.execute()).toBe(0);
+          approvalStatus.failWith = undefined;
+          await expect(
+            handlers.reviewUpdate.execute(
+              new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+                durationMinutes: 45,
+              }),
+            ),
+          ).rejects.toMatchObject({ code: 'BUDGET_RESERVED' });
+
+          approvalStatus.statuses.set('guard-round', status);
+          expect(await handlers.release.execute()).toBe(1);
+          expect(await handlers.release.execute()).toBe(0);
+          expect(await budget.reservation('guard-round')).toMatchObject({
+            status: 'released',
+            minutes: 0,
+          });
+          const recovered = (await repo.sheet(sheet.id!))!;
+          expect(recovered.reservationRequestId).toBeUndefined();
+          expect(recovered.currentApprovalRequestId).toBe('guard-round');
+          await handlers.reviewUpdate.execute(
+            new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+              durationMinutes: 45,
+            }),
+          );
+          expect(await project(p.projectId)).toMatchObject({
+            consumedMinutes: 60,
+            reservedMinutes: 0,
+          });
+          expect(await view(p.projectId)).toMatchObject({
+            consumedMinutes: 60,
+            reservedMinutes: 0,
+          });
+          expect(await reserve('wrong-round', sheet.id!)).toMatchObject({
+            allowed: false,
+          });
+          expect(await reserve('guard-round', sheet.id!)).toEqual({
+            allowed: true,
+          });
+          expect(await budget.reservation('guard-round')).toMatchObject({
+            status: 'guarded',
+            minutes: 0,
+            createdAt: now,
+          });
+        } finally {
+          lookup.mockRestore();
+        }
+      },
+    );
+
+    it.each([60, 30])(
+      'retains an approved nonpositive guard at %i minutes until the event settles its delta',
+      async (minutes) => {
+        const p = await seedProject(300);
+        const entry = await log(p, 60);
+        const sheet = await submit(p);
+        const decide = (
+          requestId: string,
+          decision: 'approved' | 'rejected' = 'approved',
+        ) =>
+          uow.run(() =>
+            apply.execute({
+              decision,
+              requestId,
+              subject: { type: 'timesheet', id: sheet.id! },
+              decidedBy: sm.userId,
+              occurredAt: now.toISOString(),
+            }),
+          );
+        await reserve('approved-guard-base', sheet.id!);
+        await decide('approved-guard-base');
+        await handlers.submit.execute(
+          new SubmitTimesheetCommand(pm, p.projectId, WEEK, true),
+        );
+        await handlers.reviewUpdate.execute(
+          new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+            durationMinutes: minutes,
+          }),
+        );
+        await reserve('approved-guard-round', sheet.id!);
         now = new Date(NOW.getTime() + 25 * 60 * 60 * 1000);
-        expect(await reserve('guard-round', sheet.id!)).toEqual({ allowed: true });
-        expect(await budget.reservation('guard-round')).toEqual(guard);
-        expect(await reserve('wrong-round', sheet.id!)).toMatchObject({ allowed: false });
-
-        approvalStatus.statuses.set('guard-round', 'pending');
+        approvalStatus.statuses.set('approved-guard-round', 'approved');
         expect(await handlers.release.execute()).toBe(0);
-        expect(lookup).toHaveBeenCalledWith('guard-round');
-        expect(await repo.sheet(sheet.id!)).toMatchObject({ reservationRequestId: 'guard-round' });
-        approvalStatus.failWith = new Error('approval status RPC unavailable');
-        expect(await handlers.release.execute()).toBe(0);
-        approvalStatus.failWith = undefined;
-        await expect(handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: 45 })))
-          .rejects.toMatchObject({ code: 'BUDGET_RESERVED' });
+        expect(await budget.reservation('approved-guard-round')).toMatchObject({
+          status: 'guarded',
+          minutes: 0,
+        });
+        expect(await repo.sheet(sheet.id!)).toMatchObject({
+          reservationRequestId: 'approved-guard-round',
+        });
+        expect(await project(p.projectId)).toMatchObject({
+          consumedMinutes: 60,
+          reservedMinutes: 0,
+        });
+        await expect(
+          handlers.reviewUpdate.execute(
+            new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+              durationMinutes: 45,
+            }),
+          ),
+        ).rejects.toMatchObject({ code: 'BUDGET_RESERVED' });
+        expect(await decide('approved-guard-round')).toBe('applied');
+        expect(await decide('approved-guard-round')).toBe('ignored');
+        expect(await budget.reservation('approved-guard-round')).toMatchObject({
+          status: 'committed',
+          minutes: minutes - 60,
+        });
+        expect(await project(p.projectId)).toMatchObject({
+          consumedMinutes: minutes,
+          reservedMinutes: 0,
+        });
+        expect(await repo.entry(entry.id)).toMatchObject({
+          approval: { approvedMinutes: minutes },
+          pendingChange: false,
+        });
 
-        approvalStatus.statuses.set('guard-round', status);
-        expect(await handlers.release.execute()).toBe(1);
-        expect(await handlers.release.execute()).toBe(0);
-        expect(await budget.reservation('guard-round')).toMatchObject({ status: 'released', minutes: 0 });
-        const recovered = (await repo.sheet(sheet.id!))!;
-        expect(recovered.reservationRequestId).toBeUndefined();
-        expect(recovered.currentApprovalRequestId).toBe('guard-round');
-        await handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: 45 }));
-        expect(await project(p.projectId)).toMatchObject({ consumedMinutes: 60, reservedMinutes: 0 });
-        expect(await view(p.projectId)).toMatchObject({ consumedMinutes: 60, reservedMinutes: 0 });
-        expect(await reserve('wrong-round', sheet.id!)).toMatchObject({ allowed: false });
-        expect(await reserve('guard-round', sheet.id!)).toEqual({ allowed: true });
-        expect(await budget.reservation('guard-round')).toMatchObject({ status: 'guarded', minutes: 0, createdAt: now });
-      } finally {
-        lookup.mockRestore();
-      }
-    });
-
-    it.each([60, 30])('retains an approved nonpositive guard at %i minutes until the event settles its delta', async (minutes) => {
-      const p = await seedProject(300);
-      const entry = await log(p, 60);
-      const sheet = await submit(p);
-      const decide = (requestId: string, decision: 'approved' | 'rejected' = 'approved') =>
-        uow.run(() => apply.execute({
-          decision, requestId, subject: { type: 'timesheet', id: sheet.id! },
-          decidedBy: sm.userId, occurredAt: now.toISOString(),
-        }));
-      await reserve('approved-guard-base', sheet.id!);
-      await decide('approved-guard-base');
-      await handlers.submit.execute(new SubmitTimesheetCommand(pm, p.projectId, WEEK, true));
-      await handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: minutes }));
-      await reserve('approved-guard-round', sheet.id!);
-      now = new Date(NOW.getTime() + 25 * 60 * 60 * 1000);
-      approvalStatus.statuses.set('approved-guard-round', 'approved');
-      expect(await handlers.release.execute()).toBe(0);
-      expect(await budget.reservation('approved-guard-round')).toMatchObject({ status: 'guarded', minutes: 0 });
-      expect(await repo.sheet(sheet.id!)).toMatchObject({ reservationRequestId: 'approved-guard-round' });
-      expect(await project(p.projectId)).toMatchObject({ consumedMinutes: 60, reservedMinutes: 0 });
-      await expect(handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: 45 })))
-        .rejects.toMatchObject({ code: 'BUDGET_RESERVED' });
-      expect(await decide('approved-guard-round')).toBe('applied');
-      expect(await decide('approved-guard-round')).toBe('ignored');
-      expect(await budget.reservation('approved-guard-round')).toMatchObject({ status: 'committed', minutes: minutes - 60 });
-      expect(await project(p.projectId)).toMatchObject({ consumedMinutes: minutes, reservedMinutes: 0 });
-      expect(await repo.entry(entry.id)).toMatchObject({ approval: { approvedMinutes: minutes }, pendingChange: false });
-
-      await handlers.submit.execute(new SubmitTimesheetCommand(pm, p.projectId, WEEK, true));
-      await reserve('rejected-guard-round', sheet.id!);
-      expect(await decide('rejected-guard-round', 'rejected')).toBe('applied');
-      expect(await budget.reservation('rejected-guard-round')).toMatchObject({ status: 'released', minutes: 0 });
-      expect((await repo.sheet(sheet.id!))!.reservationRequestId).toBeUndefined();
-      expect(await project(p.projectId)).toMatchObject({ consumedMinutes: minutes, reservedMinutes: 0 });
-    });
-
+        await handlers.submit.execute(
+          new SubmitTimesheetCommand(pm, p.projectId, WEEK, true),
+        );
+        await reserve('rejected-guard-round', sheet.id!);
+        expect(await decide('rejected-guard-round', 'rejected')).toBe(
+          'applied',
+        );
+        expect(await budget.reservation('rejected-guard-round')).toMatchObject({
+          status: 'released',
+          minutes: 0,
+        });
+        expect(
+          (await repo.sheet(sheet.id!))!.reservationRequestId,
+        ).toBeUndefined();
+        expect(await project(p.projectId)).toMatchObject({
+          consumedMinutes: minutes,
+          reservedMinutes: 0,
+        });
+      },
+    );
 
     it('releases expired holds when approval is rejected/not_found, clears the sheet and syncs the view', async () => {
       const p = await seedProject(600);
@@ -1300,7 +1424,14 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
         );
         const stored = await repo.entry(e1.id);
         await expect(
-          repo.updateEntry({ ...stored!, durationMinutes: 30, version: 2 }, 1),
+          repo.updateEntry(
+            TimeEntry.reconstitute({
+              ...stored!.toSnapshot(),
+              durationMinutes: 30,
+              version: 2,
+            }),
+            1,
+          ),
         ).rejects.toMatchObject({ code: 'CONCURRENT_UPDATE' });
         expect((await repo.entry(e1.id))!.editedBySm).toBe(true);
       }
@@ -1514,7 +1645,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
         const tsRepoUp = new MongooseTimeTrackingRepository(seedConn, uowUp);
         const nowUp = new Date();
         await tsRepoUp.saveSheet(
-          {
+          Timesheet.reconstitute({
             id: randomUUID(),
             projectId: randomUUID(),
             weekStart: WEEK,
@@ -1522,11 +1653,11 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
             version: 1,
             createdAt: nowUp,
             updatedAt: nowUp,
-          },
+          }),
           0,
         );
         await tsRepoUp.saveSheet(
-          {
+          Timesheet.reconstitute({
             id: randomUUID(),
             projectId: randomUUID(),
             weekStart: WEEK,
@@ -1534,7 +1665,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
             version: 1,
             createdAt: nowUp,
             updatedAt: nowUp,
-          },
+          }),
           0,
         );
         expect(
@@ -1684,7 +1815,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
         });
         await reserve('rs1-delta', sheet.id!);
         const reservation = await budget.reservation('rs1-delta');
-        expect(reservation).toEqual(
+        expect(reservation?.toSnapshot()).toEqual(
           minutes > 60
             ? expect.objectContaining({ minutes: 30, status: 'held' })
             : expect.objectContaining({ minutes: 0, status: 'guarded' }),

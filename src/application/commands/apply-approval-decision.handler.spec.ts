@@ -1,5 +1,8 @@
-import type { Project } from '../../domain/project/project';
-import type { Task } from '../../domain/task/task';
+import { BudgetReservation } from '../../domain/time-tracking/time-tracking';
+import { TimeEntry } from '../../domain/time-tracking/time-tracking';
+import { Timesheet } from '../../domain/time-tracking/time-tracking';
+import { Task } from '../../domain/task/task';
+import { Project } from '../../domain/project/project';
 import { noopListViewProjector } from '../ports/list-views.ports';
 import type {
   ProjectRepository,
@@ -7,7 +10,11 @@ import type {
 } from '../ports/resource.ports';
 import type { TaskCompletedData } from '../ports/task-completion.ports';
 import type { TaskListViewRecord } from '../read-models/list-views.types';
-import { FakeBudget, FakeClock, FakeRepository } from '../time-tracking/fakes.spec';
+import {
+  FakeBudget,
+  FakeClock,
+  FakeRepository,
+} from '../time-tracking/fakes.spec';
 import { ApplyApprovalDecisionHandler } from './apply-approval-decision.handler';
 
 const nowIso = '2026-12-08T10:00:00.000Z';
@@ -22,7 +29,9 @@ function setup() {
   const projectRepo: ProjectRepository = {
     find: async (id) => {
       const p = projects.get(id);
-      return p && !p.deletedAt ? structuredClone(p) : null;
+      return p && !p.deletedAt
+        ? Project.reconstitute(structuredClone(p))
+        : null;
     },
     findByIdempotency: async () => null,
     create: async () => undefined,
@@ -34,63 +43,72 @@ function setup() {
   const taskRepo: TaskRepository = {
     find: async (id) => {
       const t = tasks.get(id);
-      return t && !t.deletedAt ? structuredClone(t) : null;
+      return t && !t.deletedAt ? Task.reconstitute(structuredClone(t)) : null;
     },
     findByIdempotency: async () => null,
     nextNumber: async () => 1,
     create: async () => undefined,
     save: async (task, expectedVersion) => {
       if (tasks.get(task.id)?.version !== expectedVersion) return false;
-      tasks.set(task.id, structuredClone(task));
+      tasks.set(task.id, Task.reconstitute(structuredClone(task)));
       return true;
     },
     countOpen: async () => 0,
     reassignOpen: async () => 0,
   };
 
-  projects.set('proj-1', {
-    id: 'proj-1',
-    key: 'PRJ',
-    name: 'Platform',
-    status: 'active',
-    managerId: 'pm-1',
-    managerAssignedBy: 'admin',
-    managerAssignedAt: nowIso,
-    members: [{ userId: 'mem-1', addedBy: 'pm-1', addedAt: nowIso }],
-    createdBy: 'admin',
-    createdAt: nowIso,
-    updatedAt: nowIso,
-    version: 1,
-    deletedAt: null,
-  });
+  projects.set(
+    'proj-1',
+    Project.reconstitute({
+      id: 'proj-1',
+      key: 'PRJ',
+      name: 'Platform',
+      status: 'active',
+      managerId: 'pm-1',
+      managerAssignedBy: 'admin',
+      managerAssignedAt: nowIso,
+      members: [{ userId: 'mem-1', addedBy: 'pm-1', addedAt: nowIso }],
+      createdBy: 'admin',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 1,
+      deletedAt: null,
+    }),
+  );
 
-  tasks.set('task-1', {
-    id: 'task-1',
-    projectId: 'proj-1',
-    number: 1,
-    title: 'Ship RM1',
-    status: 'in_review',
-    priority: 'medium',
-    assigneeId: 'mem-1',
-    reporterId: 'pm-1',
-    labels: [],
-    createdBy: 'pm-1',
-    createdAt: nowIso,
-    updatedAt: nowIso,
-    version: 2,
-    deletedAt: null,
-  });
+  tasks.set(
+    'task-1',
+    Task.reconstitute({
+      id: 'task-1',
+      projectId: 'proj-1',
+      number: 1,
+      title: 'Ship RM1',
+      status: 'in_review',
+      priority: 'medium',
+      assigneeId: 'mem-1',
+      reporterId: 'pm-1',
+      labels: [],
+      createdBy: 'pm-1',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      version: 2,
+      deletedAt: null,
+    }),
+  );
 
-    timeTracking.sheetRows.set('ts-1', {
-    id: 'ts-1',
-    projectId: 'proj-1',
-    weekStart: '2026-11-30',
-    status: 'submitted',
-    submittedAt: new Date('2026-12-07T09:00:00.000Z'),
-    createdAt: new Date('2026-12-07T09:00:00.000Z'),
-    updatedAt: new Date('2026-12-07T09:00:00.000Z'),
-    version: 1,
-  });
+  timeTracking.sheetRows.set(
+    'ts-1',
+    Timesheet.reconstitute({
+      id: 'ts-1',
+      projectId: 'proj-1',
+      weekStart: '2026-11-30',
+      status: 'submitted',
+      submittedAt: new Date('2026-12-07T09:00:00.000Z'),
+      createdAt: new Date('2026-12-07T09:00:00.000Z'),
+      updatedAt: new Date('2026-12-07T09:00:00.000Z'),
+      version: 1,
+    }),
+  );
 
   const warnings: string[] = [];
   const budget = new FakeBudget();
@@ -113,7 +131,16 @@ function setup() {
     { warn: (msg) => warnings.push(msg) },
   );
 
-  return { handler, projects, tasks, timeTracking, completedEvents, taskViews, budget, warnings };
+  return {
+    handler,
+    projects,
+    tasks,
+    timeTracking,
+    completedEvents,
+    taskViews,
+    budget,
+    warnings,
+  };
 }
 
 describe('ApplyApprovalDecisionHandler', () => {
@@ -274,7 +301,13 @@ describe('ApplyApprovalDecisionHandler', () => {
     'ignores timesheet decision when status is %s (not submitted)',
     async (status) => {
       const { handler, timeTracking } = setup();
-      timeTracking.sheetRows.get('ts-1')!.status = status;
+      timeTracking.sheetRows.set(
+        'ts-1',
+        Timesheet.reconstitute({
+          ...timeTracking.sheetRows.get('ts-1')!.toSnapshot(),
+          status,
+        }),
+      );
       const outcome = await handler.execute({
         decision: 'approved',
         requestId: 'req-7',
@@ -342,25 +375,32 @@ describe('ApplyApprovalDecisionHandler', () => {
 
   it('ignores stale approval decision when task view tracks a newer pending requestId', async () => {
     const { handler, tasks, taskViews, completedEvents } = setup();
-    taskViews.set('task-1', {
-      id: 'task-1',
-      projectId: 'proj-1',
-      projectKey: 'PRJ',
-      projectName: 'Platform',
-      key: 'PRJ-1',
-      number: 1,
-      title: 'Ship RM1',
-      status: 'in_review',
-      priority: 'medium',
-      dueDate: null,
-      assigneeId: 'mem-1',
-      assigneeName: null,
-      participantIds: ['pm-1', 'mem-1'],
-      approval: { pending: true, requestId: 'req-round-2', approverIds: ['pm-1'] },
-      updatedAt: nowIso,
-      createdAt: nowIso,
-      sourceVersion: 2,
-    });
+    taskViews.set(
+      'task-1',
+      Task.reconstitute({
+        id: 'task-1',
+        projectId: 'proj-1',
+        projectKey: 'PRJ',
+        projectName: 'Platform',
+        key: 'PRJ-1',
+        number: 1,
+        title: 'Ship RM1',
+        status: 'in_review',
+        priority: 'medium',
+        dueDate: null,
+        assigneeId: 'mem-1',
+        assigneeName: null,
+        participantIds: ['pm-1', 'mem-1'],
+        approval: {
+          pending: true,
+          requestId: 'req-round-2',
+          approverIds: ['pm-1'],
+        },
+        updatedAt: nowIso,
+        createdAt: nowIso,
+        sourceVersion: 2,
+      }),
+    );
     const outcome = await handler.execute({
       decision: 'approved',
       requestId: 'req-round-1',
@@ -377,26 +417,29 @@ describe('ApplyApprovalDecisionHandler', () => {
     'R2: ignores %s decision for already-decided requestId even when view.approval is null',
     async (decision) => {
       const { handler, tasks, taskViews, completedEvents } = setup();
-      taskViews.set('task-1', {
-        id: 'task-1',
-        projectId: 'proj-1',
-        projectKey: 'PRJ',
-        projectName: 'Platform',
-        key: 'PRJ-1',
-        number: 1,
-        title: 'Ship RM1',
-        status: 'in_review',
-        priority: 'medium',
-        dueDate: null,
-        assigneeId: 'mem-1',
-        assigneeName: null,
-        participantIds: ['pm-1', 'mem-1'],
-        approval: null,
-        decidedRequestIds: ['req-round-1'],
-        updatedAt: nowIso,
-        createdAt: nowIso,
-        sourceVersion: 3,
-      });
+      taskViews.set(
+        'task-1',
+        Task.reconstitute({
+          id: 'task-1',
+          projectId: 'proj-1',
+          projectKey: 'PRJ',
+          projectName: 'Platform',
+          key: 'PRJ-1',
+          number: 1,
+          title: 'Ship RM1',
+          status: 'in_review',
+          priority: 'medium',
+          dueDate: null,
+          assigneeId: 'mem-1',
+          assigneeName: null,
+          participantIds: ['pm-1', 'mem-1'],
+          approval: null,
+          decidedRequestIds: ['req-round-1'],
+          updatedAt: nowIso,
+          createdAt: nowIso,
+          sourceVersion: 3,
+        }),
+      );
 
       const ignoredOutcome = await handler.execute({
         decision,
@@ -425,11 +468,14 @@ describe('ApplyApprovalDecisionHandler', () => {
 
   it('B3: ignores stale or mismatched timesheet requestIds while applying matching currentApprovalRequestId', async () => {
     const { handler, timeTracking } = setup();
-    timeTracking.sheetRows.set('ts-1', {
-      ...timeTracking.sheetRows.get('ts-1')!,
-      currentApprovalRequestId: 'req-round-2',
-      decidedRequestIds: ['req-round-1'],
-    });
+    timeTracking.sheetRows.set(
+      'ts-1',
+      Timesheet.reconstitute({
+        ...timeTracking.sheetRows.get('ts-1')!.toSnapshot(),
+        currentApprovalRequestId: 'req-round-2',
+        decidedRequestIds: ['req-round-1'],
+      }),
+    );
     await expect(
       handler.execute({
         decision: 'rejected',
@@ -468,29 +514,35 @@ describe('ApplyApprovalDecisionHandler', () => {
 
   it('B1: refuses unchecked consume when a released hold exceeds remaining budget, and logs safe warning when no hold ever existed', async () => {
     const { handler, timeTracking, budget, warnings } = setup();
-    timeTracking.entryRows.set('e-1', {
-      id: 'e-1',
-      userId: 'mem-1',
-      createdBy: 'mem-1',
-      projectId: 'proj-1',
-      taskId: 'task-1',
-      workDate: '2026-11-30',
-      weekStart: '2026-11-30',
-      durationMinutes: 120,
-      billable: false,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    });
+    timeTracking.entryRows.set(
+      'e-1',
+      TimeEntry.reconstitute({
+        id: 'e-1',
+        userId: 'mem-1',
+        createdBy: 'mem-1',
+        projectId: 'proj-1',
+        taskId: 'task-1',
+        workDate: '2026-11-30',
+        weekStart: '2026-11-30',
+        durationMinutes: 120,
+        billable: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }),
+    );
     budget.snapshots.get('proj-1')!.reservedMinutes = 60;
-    budget.rows.set('req-released', {
-      requestId: 'req-released',
-      projectId: 'proj-1',
-      timesheetId: 'ts-1',
-      minutes: 120,
-      status: 'released',
-      createdAt: new Date(),
-      expiresAt: new Date(),
-    });
+    budget.rows.set(
+      'req-released',
+      BudgetReservation.reconstitute({
+        requestId: 'req-released',
+        projectId: 'proj-1',
+        timesheetId: 'ts-1',
+        minutes: 120,
+        status: 'released',
+        createdAt: new Date(),
+        expiresAt: new Date(),
+      }),
+    );
     await expect(
       handler.execute({
         decision: 'approved',

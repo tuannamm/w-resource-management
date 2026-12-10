@@ -1,3 +1,5 @@
+import { Task } from '../../domain/task/task';
+import { Project } from '../../domain/project/project';
 import type { CommandBus } from '@lib-infrastructure/events';
 import {
   CreateApprovalRequestCommand,
@@ -74,26 +76,28 @@ it('publishes TaskReviewRequestedEvent through CQRS while UnitOfWork is active',
     const handler = new NestChangeTaskStatusHandler(
       {
         nextApprovalRevision: async () => 1,
-        find: async () => ({
-          name: 'Project name',
-          id: projectId,
-          managerId,
-          status: 'active',
-          deletedAt: null,
-          members: [{ userId: actor.userId }],
-        }),
+        find: async () =>
+          Project.reconstitute({
+            name: 'Project name',
+            id: projectId,
+            managerId,
+            status: 'active',
+            deletedAt: null,
+            members: [{ userId: actor.userId }],
+          }),
         lockManager: async () => true,
       } as unknown as ProjectRepository,
       {
-        find: async () => ({
-          title: 'Task title',
-          id: taskId,
-          projectId,
-          assigneeId: actor.userId,
-          status: 'in_progress',
-          deletedAt: null,
-          version: 1,
-        }),
+        find: async () =>
+          Task.reconstitute({
+            title: 'Task title',
+            id: taskId,
+            projectId,
+            assigneeId: actor.userId,
+            status: 'in_progress',
+            deletedAt: null,
+            version: 1,
+          }),
         save: async () => true,
       } as unknown as TaskRepository,
       { now: () => now },
@@ -156,15 +160,16 @@ it('publishes ProjectManagerChangedEvent through CQRS while UnitOfWork is active
     const handler = new NestSetProjectManagerHandler(
       {
         nextApprovalRevision: async () => 1,
-        find: async () => ({
-          name: 'Project name',
-          id: projectId,
-          managerId: previousManagerId,
-          status: 'active',
-          deletedAt: null,
-          members: [],
-          version: 1,
-        }),
+        find: async () =>
+          Project.reconstitute({
+            name: 'Project name',
+            id: projectId,
+            managerId: previousManagerId,
+            status: 'active',
+            deletedAt: null,
+            members: [],
+            version: 1,
+          }),
         save: async () => true,
       } as unknown as ProjectRepository,
       { now: () => now },
@@ -208,7 +213,7 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
       expect(event).toBeInstanceOf(TaskAssignedEvent);
       published.push(event);
     });
-    const projectRecord = {
+    const projectRecord = Project.reconstitute({
       id: projectId,
       name: 'Project name',
       managerId: actor.userId,
@@ -216,7 +221,7 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
       deletedAt: null,
       members: [{ userId: memberId }],
       version: 1,
-    };
+    });
     const lockActiveForTask = jest.fn(async () => true);
     const createHandler = new NestCreateTaskHandler(
       {
@@ -246,16 +251,17 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
         lockActiveForTask,
       } as unknown as ProjectRepository,
       {
-        find: async () => ({
-          id: taskId,
-          projectId,
-          title: 'Task title',
-          status: 'todo',
-          assigneeId: memberId,
-          reporterId: actor.userId,
-          deletedAt: null,
-          version: 1,
-        }),
+        find: async () =>
+          Task.reconstitute({
+            id: taskId,
+            projectId,
+            title: 'Task title',
+            status: 'todo',
+            assigneeId: memberId,
+            reporterId: actor.userId,
+            deletedAt: null,
+            version: 1,
+          }),
         save: async () => true,
       } as unknown as TaskRepository,
       { now: () => now },
@@ -317,15 +323,16 @@ it('publishes ProjectMemberAddedEvent through CQRS while UnitOfWork is active', 
     });
     const handler = new NestAddProjectMemberHandler(
       {
-        find: async () => ({
-          id: projectId,
-          name: 'Project name',
-          managerId: actor.userId,
-          status: 'active',
-          deletedAt: null,
-          members: [],
-          version: 1,
-        }),
+        find: async () =>
+          Project.reconstitute({
+            id: projectId,
+            name: 'Project name',
+            managerId: actor.userId,
+            status: 'active',
+            deletedAt: null,
+            members: [],
+            version: 1,
+          }),
         save: async () => true,
       } as unknown as ProjectRepository,
       { now: () => now },

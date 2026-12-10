@@ -1,4 +1,7 @@
-import type { Timesheet } from '../../domain/time-tracking/time-tracking';
+import {
+  BudgetReservation,
+  type Timesheet,
+} from '../../domain/time-tracking/time-tracking';
 import {
   noopListViewProjector,
   type ListViewProjector,
@@ -76,20 +79,7 @@ export class ApplyApprovalDecisionHandler {
     input: ApprovalDecisionInput,
   ): Promise<ApprovalDecisionOutcome> {
     const sheet = await this.timeTracking.sheet(input.subject.id);
-    if (!sheet || sheet.status !== 'submitted') return 'ignored';
-    if (sheet.decidedRequestIds?.includes(input.requestId)) return 'ignored';
-    if (
-      sheet.currentApprovalRequestId &&
-      sheet.currentApprovalRequestId !== input.requestId
-    ) {
-      return 'ignored';
-    }
-    if (
-      sheet.reservationRequestId &&
-      sheet.reservationRequestId !== input.requestId
-    ) {
-      return 'ignored';
-    }
+    if (!sheet || !sheet.canAcceptRequest(input.requestId)) return 'ignored';
     const parsedOccurredAt = new Date(input.occurredAt);
     const reviewedAt = Number.isNaN(parsedOccurredAt.getTime())
       ? this.timeTrackingClock.now()
@@ -101,40 +91,16 @@ export class ApplyApprovalDecisionHandler {
     if (input.decision === 'approved') {
       for (const entry of await roundEntries(this.timeTracking, sheet)) {
         await this.timeTracking.updateEntry(
-          {
-            ...entry,
-            approval: {
-              approvedAt: reviewedAt,
-              approvedBy: input.decidedBy,
-              approvedMinutes: entry.deletedAt ? 0 : entry.durationMinutes,
-            },
-            pendingChange: false,
-            updatedAt: this.timeTrackingClock.now(),
-            version: (entry.version ?? 1) + 1,
-          },
+          entry.approve(
+            input.decidedBy,
+            reviewedAt,
+            this.timeTrackingClock.now(),
+          ),
           entry.version ?? 1,
         );
       }
     }
-    const decidedRequestIds = sheet.decidedRequestIds?.includes(input.requestId)
-      ? [...sheet.decidedRequestIds]
-      : [...(sheet.decidedRequestIds ?? []), input.requestId];
-    const next: Timesheet = {
-      ...sheet,
-      status: input.decision,
-      reviewedBy: input.decidedBy,
-      reviewedAt,
-      decidedRequestIds,
-      updatedAt: this.timeTrackingClock.now(),
-      version: sheet.version + 1,
-    };
-    if (input.note !== undefined) {
-      next.reviewNote = input.note;
-    } else {
-      delete next.reviewNote;
-    }
-    delete next.reservationRequestId;
-    delete next.currentApprovalRequestId;
+    const next = sheet.decide(input, reviewedAt, this.timeTrackingClock.now());
     await this.timeTracking.saveSheet(next, sheet.version);
     return 'applied';
   }
@@ -166,15 +132,17 @@ export class ApplyApprovalDecisionHandler {
     const minutes = await sheetMinutes(this.timeTracking, sheet);
     const now = this.timeTrackingClock.now();
     if (held?.status === 'released' && minutes > 0) {
-      const reacquired = await budget.reserve({
-        requestId: input.requestId,
-        projectId: sheet.projectId,
-        timesheetId: sheet.id,
-        minutes,
-        status: 'held',
-        createdAt: now,
-        expiresAt: now,
-      });
+      const reacquired = await budget.reserve(
+        BudgetReservation.create({
+          requestId: input.requestId,
+          projectId: sheet.projectId,
+          timesheetId: sheet.id,
+          minutes,
+          status: 'held',
+          createdAt: now,
+          expiresAt: now,
+        }),
+      );
       if (!reacquired.ok) {
         this.logger.warn(
           `Timesheet approval left unapplied after budget hold release; insufficient budget requestId=${input.requestId} timesheetId=${sheet.id} projectId=${sheet.projectId} requestedMinutes=${minutes}`,
@@ -188,15 +156,17 @@ export class ApplyApprovalDecisionHandler {
       this.logger.warn(
         `Approving timesheet without prior budget hold (pre-check not configured) requestId=${input.requestId} timesheetId=${sheet.id} projectId=${sheet.projectId} minutes=${minutes}`,
       );
-    await budget.commitWithoutHold({
-      requestId: input.requestId,
-      projectId: sheet.projectId,
-      timesheetId: sheet.id,
-      minutes,
-      status: 'committed',
-      createdAt: now,
-      expiresAt: now,
-    });
+    await budget.commitWithoutHold(
+      BudgetReservation.create({
+        requestId: input.requestId,
+        projectId: sheet.projectId,
+        timesheetId: sheet.id,
+        minutes,
+        status: 'committed',
+        createdAt: now,
+        expiresAt: now,
+      }),
+    );
     return true;
   }
 
@@ -225,14 +195,12 @@ export class ApplyApprovalDecisionHandler {
       throw createApprovalProjectLockConflictError();
     }
     if (input.decision === 'approved') {
-      task.status = 'done';
-      task.reviewedBy = input.decidedBy;
-      task.reviewedAt = input.occurredAt;
-      if (input.note !== undefined) {
-        task.reviewNote = input.note;
-      } else {
-        delete task.reviewNote;
-      }
+      task.applyDecision(
+        input.decision,
+        input.decidedBy,
+        input.occurredAt,
+        input.note,
+      );
       await saveTask(this.tasks, this.resourceClock, task);
       await this.listViews.onTaskApprovalDecisionApplied({
         task,
@@ -249,14 +217,12 @@ export class ApplyApprovalDecisionHandler {
       });
       return 'applied';
     }
-    task.status = 'in_progress';
-    task.reviewedBy = input.decidedBy;
-    task.reviewedAt = input.occurredAt;
-    if (input.note !== undefined) {
-      task.reviewNote = input.note;
-    } else {
-      delete task.reviewNote;
-    }
+    task.applyDecision(
+      input.decision,
+      input.decidedBy,
+      input.occurredAt,
+      input.note,
+    );
     await saveTask(this.tasks, this.resourceClock, task);
     await this.listViews.onTaskApprovalDecisionApplied({
       task,

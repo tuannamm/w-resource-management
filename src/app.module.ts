@@ -1,3 +1,17 @@
+import { ProjectPersistenceRepository } from './infrastructure/persistence/mongoose/project-persistence.entity';
+import {
+  TaskPersistenceRepository,
+  TaskCounterPersistenceRepository,
+} from './infrastructure/persistence/mongoose/task-persistence.entity';
+import {
+  TimeEntryPersistenceRepository,
+  TimesheetPersistenceRepository,
+} from './infrastructure/persistence/mongoose/time-tracking/time-tracking-persistence.entity';
+import { BudgetReservationPersistenceRepository } from './infrastructure/persistence/mongoose/time-tracking/budget-reservation-persistence.entity';
+import {
+  ProjectListViewPersistenceRepository,
+  TaskListViewPersistenceRepository,
+} from './infrastructure/persistence/mongoose/list-views/list-view-persistence.entity';
 import { randomUUID } from 'node:crypto';
 import { Logger, Module, type DynamicModule } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
@@ -127,6 +141,34 @@ export class AppModule {
           }),
         }),
         DatabaseModule,
+        DatabaseModule.forFeature([
+          { repository: ProjectPersistenceRepository, collection: 'projects' },
+          { repository: TaskPersistenceRepository, collection: 'tasks' },
+          {
+            repository: TaskCounterPersistenceRepository,
+            collection: 'task_counters',
+          },
+          {
+            repository: TimeEntryPersistenceRepository,
+            collection: 'time_entries',
+          },
+          {
+            repository: TimesheetPersistenceRepository,
+            collection: 'timesheets',
+          },
+          {
+            repository: BudgetReservationPersistenceRepository,
+            collection: 'budget_reservations',
+          },
+          {
+            repository: ProjectListViewPersistenceRepository,
+            collection: 'project_list_view',
+          },
+          {
+            repository: TaskListViewPersistenceRepository,
+            collection: 'task_list_view',
+          },
+        ]),
         rabbitMQ,
         EventPublishModule.forRoot({
           exchange,
@@ -234,7 +276,11 @@ export class AppModule {
         },
         {
           provide: LIST_VIEW_PROJECTOR,
-          inject: [getDatabaseConnectionToken(), UnitOfWork, UserLabelReaderPort],
+          inject: [
+            getDatabaseConnectionToken(),
+            UnitOfWork,
+            UserLabelReaderPort,
+          ],
           useFactory: (
             connection: DatabaseConnection,
             uow: UnitOfWork,

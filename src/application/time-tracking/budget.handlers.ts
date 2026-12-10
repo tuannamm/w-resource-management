@@ -1,6 +1,6 @@
 import {
   budgetImpact,
-  type BudgetReservation,
+  BudgetReservation,
 } from '../../domain/time-tracking/time-tracking';
 import type { TransactionRunner } from '../ports/task-completion.ports';
 import {
@@ -107,7 +107,7 @@ export class ReserveBudgetHandler {
         reason: 'TIMESHEET_NOT_SUBMITTED',
       });
     const now = this.clock.now();
-    const reservation: BudgetReservation = {
+    const reservation = BudgetReservation.create({
       requestId,
       projectId: sheet.projectId,
       timesheetId: sheet.id,
@@ -115,7 +115,7 @@ export class ReserveBudgetHandler {
       status: 'held',
       createdAt: now,
       expiresAt: new Date(now.getTime() + this.ttlMs),
-    };
+    });
     if (minutes <= 0) {
       await this.budget.recordGuard(reservation);
       return { allowed: true };

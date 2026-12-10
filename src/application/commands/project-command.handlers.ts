@@ -1,4 +1,4 @@
-import type { Project } from '../../domain/project/project';
+import { Project } from '../../domain/project/project';
 import { requireActive, setManager } from '../../domain/project/project';
 import {
   allowNonSeniorManagerChecker,
@@ -38,12 +38,6 @@ import {
   SetProjectManagerCommand,
   UpdateProjectCommand,
 } from './project.commands';
-function budgetMinutesOf(hours: number): number {
-  const minutes = Math.round(hours * 60);
-  if (!Number.isFinite(hours) || minutes <= 0 || minutes % 15 !== 0)
-    fail('VALIDATION_ERROR', 'Budget must be a positive multiple of 0.25 hours');
-  return minutes;
-}
 export class CreateProjectHandler {
   constructor(
     private readonly projects: ProjectRepository,
@@ -64,14 +58,16 @@ export class CreateProjectHandler {
     checkDates(input.startDate, input.endDate);
     const { budgetHours, ...fields } = input;
     const budgetMinutes =
-      budgetHours !== undefined ? budgetMinutesOf(budgetHours) : undefined;
+      budgetHours !== undefined
+        ? Project.budgetMinutesOf(budgetHours)
+        : undefined;
     if (input.managerId) {
       await requireNotSeniorManager(this.authz, input.managerId);
     }
     try {
       return await this.uow.run(async () => {
         const now = this.clock.now();
-        const project: Project = {
+        const project = Project.create({
           ...fields,
           ...(budgetMinutes !== undefined ? { budgetMinutes } : {}),
           consumedMinutes: 0,
@@ -88,7 +84,7 @@ export class CreateProjectHandler {
           updatedAt: now,
           version: 1,
           deletedAt: null,
-        };
+        });
         await this.projects.create(project);
         await this.listViews.onProjectCreated(project);
         return projectView(project, actor);
@@ -126,7 +122,7 @@ export class UpdateProjectHandler {
         patch.startDate ?? project.startDate,
         patch.endDate ?? project.endDate,
       );
-      Object.assign(project, patch);
+      project.update(patch);
       await saveProject(this.projects, this.clock, project, version);
       await this.listViews.onProjectUpdated(project, previousName);
       return projectView(project, actor);
@@ -143,11 +139,8 @@ export class ArchiveProjectHandler {
   ) {}
   async execute({ actor, id }: ArchiveProjectCommand) {
     return this.uow.run(async () => {
-      const status = 'archived';
       const project = await loadProject(this.projects, id, actor);
-      if (project.status === status)
-        fail('PROJECT_ARCHIVED', 'Invalid project status');
-      project.status = status;
+      project.archive();
       await saveProject(this.projects, this.clock, project);
       await this.listViews.onProjectStatusChanged(project);
       return projectView(project, actor);
@@ -164,11 +157,8 @@ export class RestoreProjectHandler {
   ) {}
   async execute({ actor, id }: RestoreProjectCommand) {
     return this.uow.run(async () => {
-      const status = 'active';
       const project = await loadProject(this.projects, id, actor);
-      if (project.status === status)
-        fail('PROJECT_NOT_ARCHIVED', 'Invalid project status');
-      project.status = status;
+      project.restore();
       await saveProject(this.projects, this.clock, project);
       await this.listViews.onProjectStatusChanged(project);
       return projectView(project, actor);
@@ -186,9 +176,7 @@ export class DeleteProjectHandler {
   async execute({ actor, id }: DeleteProjectCommand) {
     return this.uow.run(async () => {
       const project = await loadProject(this.projects, id, actor);
-      if (project.status !== 'archived')
-        fail('PROJECT_NOT_ARCHIVED', 'Project must be archived');
-      project.deletedAt = this.clock.now();
+      project.delete(this.clock.now());
       await saveProject(this.projects, this.clock, project);
       await this.listViews.onProjectDeleted(project.id);
       return null;

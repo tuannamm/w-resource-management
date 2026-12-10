@@ -1,3 +1,5 @@
+import { Task } from '../src/domain/task/task';
+import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import {
   CreateApprovalRequestCommand,
@@ -22,8 +24,6 @@ import { NestChangeTaskStatusHandler } from '../src/presentation/cqrs/resource.h
 import { RESOURCE_INTEGRATION_EVENTS } from '../src/infrastructure/events';
 import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
 import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
-import type { Project } from '../src/domain/project/project';
-import type { Task } from '../src/domain/task/task';
 
 let testingModule: TestingModule;
 let connection: Connection;
@@ -98,37 +98,41 @@ beforeEach(async () => {
   await connection.collection('task_list_view').deleteMany({});
   await connection.collection('tasks').deleteMany({});
   await connection.collection('projects').deleteMany({});
-  await projects.create({
-    id: projectId,
-    key: 'EV3',
-    name: 'Rollback',
-    status: 'active',
-    managerId: actor.userId,
-    managerAssignedBy: actor.userId,
-    managerAssignedAt: now,
-    members: [],
-    createdBy: actor.userId,
-    createdAt: now,
-    updatedAt: now,
-    version: 1,
-    deletedAt: null,
-  } as Project);
-  await tasks.create({
-    id: taskId,
-    projectId,
-    number: 1,
-    title: 'Complete atomically',
-    status: 'in_progress',
-    priority: 'medium',
-    assigneeId: actor.userId,
-    reporterId: actor.userId,
-    labels: [],
-    createdBy: actor.userId,
-    createdAt: now,
-    updatedAt: now,
-    version: 1,
-    deletedAt: null,
-  } as Task);
+  await projects.create(
+    Project.reconstitute({
+      id: projectId,
+      key: 'EV3',
+      name: 'Rollback',
+      status: 'active',
+      managerId: actor.userId,
+      managerAssignedBy: actor.userId,
+      managerAssignedAt: now,
+      members: [],
+      createdBy: actor.userId,
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      deletedAt: null,
+    }) as Project,
+  );
+  await tasks.create(
+    Task.reconstitute({
+      id: taskId,
+      projectId,
+      number: 1,
+      title: 'Complete atomically',
+      status: 'in_progress',
+      priority: 'medium',
+      assigneeId: actor.userId,
+      reporterId: actor.userId,
+      labels: [],
+      createdBy: actor.userId,
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      deletedAt: null,
+    }) as Task,
+  );
 });
 
 it('rolls back the saved task, event and command when work fails before commit', async () => {

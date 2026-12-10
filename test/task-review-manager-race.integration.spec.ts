@@ -1,3 +1,5 @@
+import { Task } from '../src/domain/task/task';
+import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import {
   CreateApprovalRequestCommand,
@@ -25,8 +27,6 @@ import type { Connection } from 'mongoose';
 import { SetProjectManagerCommand } from '../src/application/commands/project.commands';
 import { ChangeTaskStatusCommand } from '../src/application/commands/task.commands';
 import type { ProjectRepository } from '../src/application/ports/resource.ports';
-import type { Project } from '../src/domain/project/project';
-import type { Task } from '../src/domain/task/task';
 import { RESOURCE_INTEGRATION_EVENTS } from '../src/infrastructure/events';
 import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
@@ -125,37 +125,41 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     const newPm = randomUUID();
     const member = randomUUID();
     const now = new Date().toISOString();
-    await projects.create({
-      id: projectId,
-      key: 'RACE',
-      name: 'Race Project',
-      status: 'active',
-      managerId: oldPm,
-      managerAssignedBy: oldPm,
-      managerAssignedAt: now,
-      members: [{ userId: member, addedBy: oldPm, addedAt: now }],
-      createdBy: oldPm,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    } as Project);
-    await tasks.create({
-      id: taskId,
-      projectId,
-      number: 1,
-      title: 'Race Task',
-      status: 'in_progress',
-      priority: 'medium',
-      assigneeId: member,
-      reporterId: member,
-      labels: [],
-      createdBy: member,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    } as Task);
+    await projects.create(
+      Project.reconstitute({
+        id: projectId,
+        key: 'RACE',
+        name: 'Race Project',
+        status: 'active',
+        managerId: oldPm,
+        managerAssignedBy: oldPm,
+        managerAssignedAt: now,
+        members: [{ userId: member, addedBy: oldPm, addedAt: now }],
+        createdBy: oldPm,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+        deletedAt: null,
+      }) as Project,
+    );
+    await tasks.create(
+      Task.reconstitute({
+        id: taskId,
+        projectId,
+        number: 1,
+        title: 'Race Task',
+        status: 'in_progress',
+        priority: 'medium',
+        assigneeId: member,
+        reporterId: member,
+        labels: [],
+        createdBy: member,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+        deletedAt: null,
+      }) as Task,
+    );
     return { projectId, taskId, oldPm, newPm, member };
   }
 
@@ -205,11 +209,13 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     const { projectId, taskId, oldPm, newPm, member } = await seed();
     const staleProject = (await projects.find(projectId))!;
     const otherTaskId = randomUUID();
-    await tasks.create({
-      ...(await tasks.find(taskId))!,
-      id: otherTaskId,
-      number: 2,
-    });
+    await tasks.create(
+      Task.reconstitute({
+        ...(await tasks.find(taskId))!,
+        id: otherTaskId,
+        number: 2,
+      }),
+    );
     const review = new NestChangeTaskStatusHandler(
       projects,
       tasks,
@@ -235,7 +241,11 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     ]);
     expect(
       await projects.save(
-        { ...staleProject, name: 'Stale edit', version: 2 },
+        Project.reconstitute({
+          ...staleProject,
+          name: 'Stale edit',
+          version: 2,
+        }),
         1,
       ),
     ).toBe(false);
@@ -243,7 +253,11 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     expect(freshProject.approvalRevision).toBe(2);
     expect(
       await projects.save(
-        { ...freshProject, name: 'Fresh edit', version: 2 },
+        Project.reconstitute({
+          ...freshProject,
+          name: 'Fresh edit',
+          version: 2,
+        }),
         1,
       ),
     ).toBe(true);

@@ -4,24 +4,25 @@ import {
   requireMember,
   requireReassignee,
   setManager,
-  type Project,
+  Project,
 } from './project';
 
-const project = (): Project => ({
-  id: 'p',
-  key: 'PM',
-  name: 'Project',
-  status: 'active',
-  managerId: 'old',
-  managerAssignedBy: 'creator',
-  managerAssignedAt: 'before',
-  members: [{ userId: 'new', addedBy: 'creator', addedAt: 'before' }],
-  createdBy: 'creator',
-  createdAt: 'before',
-  updatedAt: 'before',
-  version: 1,
-  deletedAt: null,
-});
+const project = (): Project =>
+  Project.reconstitute({
+    id: 'p',
+    key: 'PM',
+    name: 'Project',
+    status: 'active',
+    managerId: 'old',
+    managerAssignedBy: 'creator',
+    managerAssignedAt: 'before',
+    members: [{ userId: 'new', addedBy: 'creator', addedAt: 'before' }],
+    createdBy: 'creator',
+    createdAt: 'before',
+    updatedAt: 'before',
+    version: 1,
+    deletedAt: null,
+  });
 
 describe('project invariants', () => {
   it('moves the old manager into members and records the assignment actor and time', () => {

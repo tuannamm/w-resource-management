@@ -1,3 +1,4 @@
+import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -19,7 +20,6 @@ import {
   AssignTaskCommand,
   CreateTaskCommand,
 } from '../src/application/commands/task.commands';
-import type { Project } from '../src/domain/project/project';
 import {
   CreateApprovalRequestCommand,
   ReassignApproversCommand,
@@ -128,21 +128,23 @@ beforeEach(async () => {
   await connection.collection('tasks').deleteMany({});
   await connection.collection('task_counters').deleteMany({});
   await connection.collection('projects').deleteMany({});
-  await projects.create({
-    id: projectId,
-    key: 'N4',
-    name: 'Notification Events',
-    status: 'active',
-    managerId,
-    managerAssignedBy: managerId,
-    managerAssignedAt: now,
-    members: [{ userId: member1Id, addedBy: managerId, addedAt: now }],
-    createdBy: managerId,
-    createdAt: now,
-    updatedAt: now,
-    version: 1,
-    deletedAt: null,
-  } as Project);
+  await projects.create(
+    Project.reconstitute({
+      id: projectId,
+      key: 'N4',
+      name: 'Notification Events',
+      status: 'active',
+      managerId,
+      managerAssignedBy: managerId,
+      managerAssignedAt: now,
+      members: [{ userId: member1Id, addedBy: managerId, addedAt: now }],
+      createdBy: managerId,
+      createdAt: now,
+      updatedAt: now,
+      version: 1,
+      deletedAt: null,
+    }) as Project,
+  );
 });
 
 it('commits task + task.assigned together on create and assign, skips non-emitting cases, and rolls back both on abort', async () => {
@@ -246,7 +248,10 @@ it('commits task + task.assigned together on create and assign, skips non-emitti
   );
   const assignRows = await connection
     .collection(OUTBOX_COLLECTION)
-    .find({ routingKey: 'task.assigned', 'envelope.data.taskId': unassigned.id })
+    .find({
+      routingKey: 'task.assigned',
+      'envelope.data.taskId': unassigned.id,
+    })
     .sort({ _id: 1 })
     .toArray();
   expect(assignRows).toHaveLength(2);

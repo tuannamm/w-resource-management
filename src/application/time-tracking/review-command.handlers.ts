@@ -3,12 +3,10 @@ import {
   budgetImpact,
   canReviewTimesheet,
   fail,
-  isParticipant,
-  snapshotOf,
   belongsToRound,
   type Actor,
   type BudgetImpact,
-  type TimeEntry,
+  TimeEntry,
   type Timesheet,
 } from '../../domain/time-tracking/time-tracking';
 import type { TransactionRunner } from '../ports/task-completion.ports';
@@ -47,25 +45,7 @@ export async function roundBreakdown(
   sheet: Timesheet,
 ) {
   const entries = await roundEntries(repository, sheet);
-  let unapprovedMinutes = 0;
-  let approvedMinutes = 0;
-  let currentApprovedMinutes = 0;
-  for (const entry of entries) {
-    const current = entry.deletedAt ? 0 : entry.durationMinutes;
-    if (entry.approval) {
-      approvedMinutes += entry.approval.approvedMinutes;
-      currentApprovedMinutes += current;
-    } else {
-      unapprovedMinutes += current;
-    }
-  }
-  const approvedDeltaMinutes = currentApprovedMinutes - approvedMinutes;
-  return {
-    unapprovedMinutes,
-    approvedMinutes,
-    currentApprovedMinutes,
-    approvedDeltaMinutes,
-  };
+  return sheet.roundBreakdown(entries);
 }
 
 /** Net budget change for the current round. */
@@ -111,8 +91,7 @@ export abstract class ReviewEditHandler {
     const sheet = await requireTimesheet(this.repository, timesheetId);
     const project = await this.facts.project(sheet.projectId);
     if (!project) fail('PROJECT_NOT_FOUND');
-    if (isParticipant(actor, project)) fail('REVIEWER_IS_PARTICIPANT');
-    if (sheet.status !== 'submitted') fail('TIMESHEET_NOT_SUBMITTED');
+    sheet.requireReviewer(actor, project);
     if (!(await this.repository.lockSheetForEdit(sheet.id)))
       fail(
         sheet.reservationRequestId
@@ -137,12 +116,11 @@ export abstract class ReviewEditHandler {
       entry.weekStart !== sheet.weekStart
     )
       fail('TIME_ENTRY_NOT_FOUND');
-    if (!belongsToRound(entry, sheet)) fail('ENTRY_OUTSIDE_ROUND');
+    sheet.requireEntry(entry);
     return entry;
   }
   protected requireInWeek(sheet: Timesheet, workDate: string) {
-    if (workDate < sheet.weekStart || workDate > addDays(sheet.weekStart, 6))
-      fail('WORK_DATE_OUTSIDE_WEEK');
+    sheet.requireInWeek(workDate);
   }
 }
 
@@ -171,28 +149,26 @@ export class ReviewAddEntryHandler extends ReviewEditHandler {
       );
       const now = this.clock.now();
       // O3: the SM owns the row; it stays outside the members' reach.
-      const entry = await this.repository.createEntry({
-        ...fields,
-        id: this.ids.next(),
-        userId: actor.userId,
-        createdBy: actor.userId,
-        billable: input.billable ?? false,
-        weekStart: sheet.weekStart,
-        createdAt: now,
-        updatedAt: now,
-        version: 1,
-        approval: null,
-        original: null,
-        addedBySm: true,
-        editedBySm: false,
-        pendingChange: false,
-      });
+      const entry = await this.repository.createEntry(
+        TimeEntry.create({
+          ...fields,
+          id: this.ids.next(),
+          userId: actor.userId,
+          createdBy: actor.userId,
+          billable: input.billable ?? false,
+          weekStart: sheet.weekStart,
+          createdAt: now,
+          updatedAt: now,
+          version: 1,
+          approval: null,
+          original: null,
+          addedBySm: true,
+          editedBySm: false,
+          pendingChange: false,
+        }),
+      );
       if (sheet.roundEntryIds) {
-        const next = {
-          ...sheet,
-          roundEntryIds: [...sheet.roundEntryIds, entry.id],
-          version: sheet.version + 1,
-        };
+        const next = sheet.includeEntry(entry.id);
         await this.repository.saveSheet(next, sheet.version);
         return this.result(next, entry);
       }
@@ -211,7 +187,7 @@ export class ReviewUpdateEntryHandler extends ReviewEditHandler {
     return this.uow.run(async () => {
       const sheet = await this.openSheet(actor, timesheetId);
       const old = await this.sheetEntry(sheet, entryId);
-      const merged: TimeEntry = { ...old, ...patch };
+      const merged = { ...old.toSnapshot(), ...patch };
       this.requireInWeek(sheet, merged.workDate);
       // The daily limit belongs to whoever owns the row, not to the reviewer.
       await validateEntryFields(
@@ -222,14 +198,7 @@ export class ReviewUpdateEntryHandler extends ReviewEditHandler {
         merged,
         old.id,
       );
-      const next: TimeEntry = {
-        ...merged,
-        updatedAt: this.clock.now(),
-        version: (old.version ?? 1) + 1,
-        original: old.original ?? (old.addedBySm ? null : snapshotOf(old)),
-        editedBySm: true,
-        pendingChange: Boolean(old.approval),
-      };
+      const next = old.reviseByReviewer(patch, this.clock.now());
       await this.repository.updateEntry(next, old.version ?? 1);
       return this.result(sheet, next);
     });
@@ -243,17 +212,7 @@ export class ReviewDeleteEntryHandler extends ReviewEditHandler {
       const old = await this.sheetEntry(sheet, entryId);
       const now = this.clock.now();
       // Soft delete retains the baseline until any approved minutes are refunded.
-      const next: TimeEntry = {
-        ...old,
-        updatedAt: now,
-        deletedAt: now,
-        deletedBy: actor.userId,
-        version: (old.version ?? 1) + 1,
-        original: old.original ?? (old.addedBySm ? null : snapshotOf(old)),
-        editedBySm: true,
-        pendingChange: Boolean(old.approval),
-      };
-      delete next.idempotencyKey;
+      const next = old.deleteByReviewer(actor.userId, now);
       await this.repository.updateEntry(next, old.version ?? 1);
       return this.result(sheet, next);
     });

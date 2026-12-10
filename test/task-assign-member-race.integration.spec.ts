@@ -1,3 +1,5 @@
+import { Task } from '../src/domain/task/task';
+import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -22,8 +24,6 @@ import type {
   ProjectRepository,
   TaskRepository,
 } from '../src/application/ports/resource.ports';
-import type { Project } from '../src/domain/project/project';
-import type { Task } from '../src/domain/task/task';
 import {
   CreateApprovalRequestCommand,
   ReassignApproversCommand,
@@ -116,38 +116,42 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
     const memberId = randomUUID();
     const now = '2026-12-09T09:00:00.000Z';
 
-    await projects.create({
-      id: projectId,
-      key: 'SF2',
-      name: 'Write Skew Race',
-      status: 'active',
-      managerId: pmId,
-      managerAssignedBy: pmId,
-      managerAssignedAt: now,
-      members: [{ userId: memberId, addedBy: pmId, addedAt: now }],
-      createdBy: pmId,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    } as Project);
+    await projects.create(
+      Project.reconstitute({
+        id: projectId,
+        key: 'SF2',
+        name: 'Write Skew Race',
+        status: 'active',
+        managerId: pmId,
+        managerAssignedBy: pmId,
+        managerAssignedAt: now,
+        members: [{ userId: memberId, addedBy: pmId, addedAt: now }],
+        createdBy: pmId,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+        deletedAt: null,
+      }) as Project,
+    );
 
-    await tasks.create({
-      id: taskId,
-      projectId,
-      number: 1,
-      title: 'Race Task',
-      status: 'todo',
-      priority: 'medium',
-      assigneeId: null,
-      reporterId: pmId,
-      labels: [],
-      createdBy: pmId,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    } as Task);
+    await tasks.create(
+      Task.reconstitute({
+        id: taskId,
+        projectId,
+        number: 1,
+        title: 'Race Task',
+        status: 'todo',
+        priority: 'medium',
+        assigneeId: null,
+        reporterId: pmId,
+        labels: [],
+        createdBy: pmId,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+        deletedAt: null,
+      }) as Task,
+    );
 
     return { projectId, taskId, pmId, memberId, now };
   }
@@ -329,14 +333,10 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
     const pm = { userId: pmId, permissions: new Set<string>() };
     let assignWriteConflicts = 0;
     const removeBarrier = wrapProjectBarrier(projects, 'afterFirstSave');
-    const assignBarrier = wrapProjectBarrier(
-      projects,
-      'afterFirstFind',
-      () => {
-        assignWriteConflicts += 1;
-        removeBarrier.release();
-      },
-    );
+    const assignBarrier = wrapProjectBarrier(projects, 'afterFirstFind', () => {
+      assignWriteConflicts += 1;
+      removeBarrier.release();
+    });
 
     const removeHandler = new NestRemoveProjectMemberHandler(
       removeBarrier.repo,

@@ -1,3 +1,7 @@
+import { Project } from '../../domain/project/project';
+import { BudgetReservation } from '../../domain/time-tracking/time-tracking';
+import { TimeEntry } from '../../domain/time-tracking/time-tracking';
+import { Timesheet } from '../../domain/time-tracking/time-tracking';
 import {
   FakeBudget,
   FakeClock,
@@ -146,7 +150,7 @@ describe('member entries (BT-D2)', () => {
     await expect(log(60, WEEK, outsider)).rejects.toMatchObject({
       code: 'PROJECT_NOT_FOUND',
     });
-    facts.value = { ...facts.value!, status: 'archived' };
+    facts.value = Project.reconstitute({ ...facts.value!, status: 'archived' });
     await expect(log()).rejects.toMatchObject({ code: 'PROJECT_ARCHIVED' });
     facts.value = null;
     await expect(log()).rejects.toMatchObject({ code: 'PROJECT_NOT_FOUND' });
@@ -217,10 +221,13 @@ describe('member entries (BT-D2)', () => {
         durationMinutes: 75,
       }),
     );
-    repo.sheetRows.set(sId, {
-      ...repo.sheetRows.get(sId)!,
-      status: 'rejected',
-    });
+    repo.sheetRows.set(
+      sId,
+      Timesheet.reconstitute({
+        ...repo.sheetRows.get(sId)!.toSnapshot(),
+        status: 'rejected',
+      }),
+    );
 
     for (const [actor, id] of [
       [owner, adjustedMember.id],
@@ -248,10 +255,13 @@ describe('member entries (BT-D2)', () => {
     expect(revised.entry.durationMinutes).toBe(90);
 
     // SM edits on an approved sheet remain forbidden (TIMESHEET_NOT_SUBMITTED).
-    repo.sheetRows.set(sId, {
-      ...repo.sheetRows.get(sId)!,
-      status: 'approved',
-    });
+    repo.sheetRows.set(
+      sId,
+      Timesheet.reconstitute({
+        ...repo.sheetRows.get(sId)!.toSnapshot(),
+        status: 'approved',
+      }),
+    );
     await expect(
       handlers.reviewUpdate.execute(
         new ReviewUpdateEntryCommand(sm, sId, adjustedMember.id, {
@@ -299,10 +309,13 @@ describe('submit (BT-D3, BT-D4, BT-D9)', () => {
     await log();
     const sheet = await submit();
     await expect(submit()).rejects.toMatchObject({ code: 'TIMESHEET_LOCKED' });
-    repo.sheetRows.set(sheet.id!, {
-      ...repo.sheetRows.get(sheet.id!)!,
-      status: 'approved',
-    });
+    repo.sheetRows.set(
+      sheet.id!,
+      Timesheet.reconstitute({
+        ...repo.sheetRows.get(sheet.id!)!.toSnapshot(),
+        status: 'approved',
+      }),
+    );
     await expect(submit()).resolves.toMatchObject({
       status: 'submitted',
       round: 2,
@@ -311,10 +324,13 @@ describe('submit (BT-D3, BT-D4, BT-D9)', () => {
   it('after a rejection members fix their own entries and the PM resubmits (BT-D4, O2)', async () => {
     const mine = await log();
     const sheet = await submit();
-    repo.sheetRows.set(sheet.id!, {
-      ...repo.sheetRows.get(sheet.id!)!,
-      status: 'rejected',
-    });
+    repo.sheetRows.set(
+      sheet.id!,
+      Timesheet.reconstitute({
+        ...repo.sheetRows.get(sheet.id!)!.toSnapshot(),
+        status: 'rejected',
+      }),
+    );
     expect(
       await handlers.update.execute(
         new UpdateTimeEntryCommand(owner, mine.id, { durationMinutes: 30 }),
@@ -386,10 +402,13 @@ describe('SM review edits (BT-D8, O3)', () => {
     await expect(
       add({ userId: 'owner', permissions: perms('approvals:decide') }),
     ).rejects.toMatchObject({ code: 'REVIEWER_IS_PARTICIPANT' });
-    repo.sheetRows.set(sheetId, {
-      ...repo.sheetRows.get(sheetId)!,
-      status: 'rejected',
-    });
+    repo.sheetRows.set(
+      sheetId,
+      Timesheet.reconstitute({
+        ...repo.sheetRows.get(sheetId)!.toSnapshot(),
+        status: 'rejected',
+      }),
+    );
     await expect(add(sm)).rejects.toMatchObject({
       code: 'TIMESHEET_NOT_SUBMITTED',
     });
@@ -482,10 +501,13 @@ describe('SM review edits (BT-D8, O3)', () => {
         durationMinutes: 15,
       }),
     );
-    repo.sheetRows.set(sheetId, {
-      ...repo.sheetRows.get(sheetId)!,
-      status: 'rejected',
-    });
+    repo.sheetRows.set(
+      sheetId,
+      Timesheet.reconstitute({
+        ...repo.sheetRows.get(sheetId)!.toSnapshot(),
+        status: 'rejected',
+      }),
+    );
     await expect(
       handlers.update.execute(
         new UpdateTimeEntryCommand(sm, added.entry.id, { note: 'x' }),
@@ -506,12 +528,15 @@ describe('SM review edits (BT-D8, O3)', () => {
     ).rejects.toMatchObject({ code: 'BUDGET_RESERVED' });
   });
   it('cannot touch an entry of another week or project', async () => {
-    repo.entryRows.set('x', {
-      ...repo.entryRows.get(memberEntry)!,
-      id: 'x',
-      weekStart: '2026-11-23',
-      workDate: '2026-11-23',
-    });
+    repo.entryRows.set(
+      'x',
+      TimeEntry.reconstitute({
+        ...repo.entryRows.get(memberEntry)!.toSnapshot(),
+        id: 'x',
+        weekStart: '2026-11-23',
+        workDate: '2026-11-23',
+      }),
+    );
     await expect(
       handlers.reviewDelete.execute(
         new ReviewDeleteEntryCommand(sm, sheetId, 'x'),
@@ -565,10 +590,13 @@ describe('reserveBudget (BT-D6, BT-D7)', () => {
       allowed: false,
       reason: 'NOT_FOUND',
     });
-    repo.sheetRows.set(sheetId, {
-      ...repo.sheetRows.get(sheetId)!,
-      status: 'rejected',
-    });
+    repo.sheetRows.set(
+      sheetId,
+      Timesheet.reconstitute({
+        ...repo.sheetRows.get(sheetId)!.toSnapshot(),
+        status: 'rejected',
+      }),
+    );
     expect(await request('req-2', sheetId)).toEqual({
       allowed: false,
       reason: 'TIMESHEET_NOT_SUBMITTED',
@@ -578,10 +606,13 @@ describe('reserveBudget (BT-D6, BT-D7)', () => {
     budget.setProject('project', 600);
     await request('req-1', sheetId);
     expect(await request('req-2', sheetId)).toMatchObject({ allowed: false });
-    budget.rows.set('req-1', {
-      ...budget.rows.get('req-1')!,
-      expiresAt: new Date('2020-01-01'),
-    });
+    budget.rows.set(
+      'req-1',
+      BudgetReservation.reconstitute({
+        ...budget.rows.get('req-1')!.toSnapshot(),
+        expiresAt: new Date('2020-01-01'),
+      }),
+    );
     expect(await request('req-2', sheetId)).toEqual({
       allowed: false,
       reason: 'TIMESHEET_NOT_SUBMITTED',
@@ -621,10 +652,13 @@ describe('expiry', () => {
     budget.setProject('project', 600);
     await request('req-1', sheetId);
     expect(await handlers.release.execute()).toBe(0);
-    budget.rows.set('req-1', {
-      ...budget.rows.get('req-1')!,
-      expiresAt: new Date('2020-01-01'),
-    });
+    budget.rows.set(
+      'req-1',
+      BudgetReservation.reconstitute({
+        ...budget.rows.get('req-1')!.toSnapshot(),
+        expiresAt: new Date('2020-01-01'),
+      }),
+    );
     expect(await handlers.release.execute()).toBe(1);
     expect(budget.snapshots.get('project')).toMatchObject({
       reservedMinutes: 0,

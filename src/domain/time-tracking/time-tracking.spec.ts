@@ -1,3 +1,4 @@
+import { Project } from '../project/project';
 import {
   budgetImpact,
   isReviewerAdded,
@@ -87,12 +88,12 @@ describe('calendar and timesheet domain', () => {
     'allows writes in %s',
     (status) => expect(() => requireUnlocked(status)).not.toThrow(),
   );
-  const project = {
+  const project = Project.reconstitute({
     id: 'p',
     status: 'active' as const,
     managerId: 'pm',
     members: [{ userId: 'member' }],
-  };
+  });
   it.each(['projects:read-all', 'projects:manage-all'])(
     '%s sees projects and project time entries',
     (permission) => {

@@ -1,3 +1,4 @@
+import { Task } from '../../domain/task/task';
 import {
   projectParticipantIds,
   resolveUserLabel,
@@ -24,7 +25,7 @@ const projectRecord: ProjectListViewRecord = {
   sourceVersion: 9,
 };
 
-const taskRecord: TaskListViewRecord = {
+const taskRecord: TaskListViewRecord = Task.reconstitute({
   id: 'task-1',
   projectId: 'proj-1',
   projectKey: 'PRJ',
@@ -42,7 +43,7 @@ const taskRecord: TaskListViewRecord = {
   updatedAt: '2026-12-06T12:00:00.000Z',
   createdAt: '2026-12-02T00:00:00.000Z',
   sourceVersion: 5,
-};
+});
 
 describe('list-view mappers (edge cases)', () => {
   it('lists the manager only once even when repeated in members', () => {
@@ -50,17 +51,33 @@ describe('list-view mappers (edge cases)', () => {
       projectParticipantIds({
         managerId: 'pm-1',
         members: [
-          { userId: 'pm-1', addedBy: 'pm-1', addedAt: '2026-12-01T00:00:00.000Z' },
-          { userId: 'mem-1', addedBy: 'pm-1', addedAt: '2026-12-01T00:00:00.000Z' },
-          { userId: 'pm-1', addedBy: 'admin-1', addedAt: '2026-12-02T00:00:00.000Z' },
-          { userId: 'mem-1', addedBy: 'pm-1', addedAt: '2026-12-03T00:00:00.000Z' },
+          {
+            userId: 'pm-1',
+            addedBy: 'pm-1',
+            addedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            userId: 'mem-1',
+            addedBy: 'pm-1',
+            addedAt: '2026-12-01T00:00:00.000Z',
+          },
+          {
+            userId: 'pm-1',
+            addedBy: 'admin-1',
+            addedAt: '2026-12-02T00:00:00.000Z',
+          },
+          {
+            userId: 'mem-1',
+            addedBy: 'pm-1',
+            addedAt: '2026-12-03T00:00:00.000Z',
+          },
         ],
       }),
     ).toEqual(['pm-1', 'mem-1']);
 
-    expect(
-      projectParticipantIds({ managerId: 'pm-1', members: [] }),
-    ).toEqual(['pm-1']);
+    expect(projectParticipantIds({ managerId: 'pm-1', members: [] })).toEqual([
+      'pm-1',
+    ]);
   });
 
   it('returns null for resolveUserLabel when both inputs are missing or blank', () => {
@@ -122,12 +139,17 @@ describe('list-view mappers (edge cases)', () => {
     expect(item).not.toHaveProperty('participantIds');
     expect(item).not.toHaveProperty('sourceVersion');
     expect(
-      toTaskListItem({ ...taskRecord, decidedRequestIds: ['req-old'] }),
+      toTaskListItem(
+        Task.reconstitute({ ...taskRecord, decidedRequestIds: ['req-old'] }),
+      ),
     ).not.toHaveProperty('decidedRequestIds');
 
     item.approval!.approverIds.push('mem-2');
     expect(taskRecord.approval!.approverIds).toEqual(['pm-1']);
 
-    expect(toTaskListItem({ ...taskRecord, approval: null }).approval).toBeNull();
+    expect(
+      toTaskListItem(Task.reconstitute({ ...taskRecord, approval: null }))
+        .approval,
+    ).toBeNull();
   });
 });

@@ -2,9 +2,8 @@ import {
   canSeeProject,
   fail,
   isParticipant,
-  requireQuarterHours,
   requireUnlocked,
-  sumMinutes,
+  TimeEntry,
   weekOf,
   type Actor,
 } from '../../domain/time-tracking/time-tracking';
@@ -39,22 +38,17 @@ export async function validateEntryFields(
   input: EntryFields,
   excludeId?: string,
 ) {
-  if (!input.taskId) fail('TASK_REQUIRED');
-  requireQuarterHours(input.durationMinutes);
+  TimeEntry.requireTaskDuration(input);
   if (!(await facts.taskBelongsTo(input.taskId, input.projectId)))
     fail('TASK_PROJECT_MISMATCH');
-  if (input.workDate > clock.today()) fail('FUTURE_WORK_DATE');
+  TimeEntry.requireNotFuture(input.workDate, clock.today());
   // Best-effort sum-then-write: concurrent entries can both pass the daily limit (accepted by contract).
   const entries = await repository.entries({
     userId: ownerId,
     from: input.workDate,
     to: input.workDate,
   });
-  const others = entries.filter(
-    (entry) => !entry.deletedAt && entry.id !== excludeId,
-  );
-  if (sumMinutes(others) + input.durationMinutes > 1440)
-    fail('DAILY_LIMIT_EXCEEDED');
+  TimeEntry.requireDailyLimit(entries, input.durationMinutes, excludeId);
 }
 
 /** Member-side check: participant of an active project, then the field rules. */

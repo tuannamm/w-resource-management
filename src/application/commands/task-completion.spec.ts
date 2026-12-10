@@ -1,7 +1,7 @@
+import { Project } from '../../domain/project/project';
+import { Task } from '../../domain/task/task';
 import { ChangeTaskStatusHandler } from './task-command.handlers';
 import { ChangeTaskStatusCommand } from './task.commands';
-import type { Task } from '../../domain/task/task';
-import type { Project } from '../../domain/project/project';
 import type {
   ProjectRepository,
   TaskRepository,
@@ -13,7 +13,7 @@ const actor = { userId: 'manager', permissions: new Set<string>() };
 
 function fixture(status: Task['status'], extra: Partial<Task> = {}) {
   let inTransaction = false;
-  const task = {
+  const task = Task.reconstitute({
     title: 'Task title',
     id: 'task',
     projectId: 'project',
@@ -21,18 +21,18 @@ function fixture(status: Task['status'], extra: Partial<Task> = {}) {
     version: 1,
     deletedAt: null,
     ...extra,
-  } as Task;
-  const project = {
+  }) as Task;
+  const project = Project.reconstitute({
     name: 'Project name',
     id: 'project',
     managerId: actor.userId,
     status: 'active',
     members: [],
     deletedAt: null,
-  } as unknown as Project;
+  }) as unknown as Project;
   const findTask = jest.fn(async () => {
     expect(inTransaction).toBe(true);
-    return structuredClone(task);
+    return Task.reconstitute(structuredClone(task));
   });
   const lockManager = jest.fn(async () => {
     expect(inTransaction).toBe(true);

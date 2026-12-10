@@ -1,3 +1,4 @@
+import { BudgetReservation } from '../../domain/time-tracking/time-tracking';
 import { ApplyApprovalDecisionHandler } from '../commands/apply-approval-decision.handler';
 import type {
   ProjectRepository,
@@ -164,7 +165,7 @@ describe('approved timesheet resubmission (RS-D1..RS-D6)', () => {
         approvedDeltaMinutes: minutes - 60,
       });
       expect(await reserve(sheet.id!, 'r2')).toEqual({ allowed: true });
-      expect(await budget.reservation('r2')).toEqual(
+      expect((await budget.reservation('r2'))?.toSnapshot()).toEqual(
         minutes > 60
           ? expect.objectContaining({ minutes: 30, status: 'held' })
           : expect.objectContaining({ minutes: 0, status: 'guarded' }),
@@ -276,7 +277,9 @@ describe('approved timesheet resubmission (RS-D1..RS-D6)', () => {
       original: { durationMinutes: 45, taskId: 'other-task', workDate: week },
       editedBySm: true,
     });
-    expect(await repo.entry(entry.id)).not.toHaveProperty('adjustments');
+    expect((await repo.entry(entry.id))?.toSnapshot()).not.toHaveProperty(
+      'adjustments',
+    );
   });
 
   it('applies a nonpositive delta after a released positive hold without creating a negative hold', async () => {
@@ -307,55 +310,109 @@ describe('approved timesheet resubmission (RS-D1..RS-D6)', () => {
   });
 
   it.each([
-    [60, 'not_found'], [30, 'not_found'],
-    [60, 'rejected'], [30, 'rejected'],
-  ] as const)('recovers a %i-minute round guard only on confirmed %s', async (minutes, status) => {
-    const entry = await log();
-    const sheet = await submit();
-    await decide(sheet.id!, 'r1');
-    await submit(true);
-    await handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: minutes }));
-    await repo.attachApprovalRequest(sheet.id!, 'r2');
-    await reserve(sheet.id!, 'r2');
-    const guard = (await budget.reservation('r2'))!;
-    expect(guard).toMatchObject({ minutes: 0, status: 'guarded', createdAt: clock.now(), expiresAt: expect.any(Date) });
-    expect(await handlers.release.execute()).toBe(0);
-    guard.expiresAt = new Date('2020-01-01');
-    approvalStatus.statuses.set('r2', 'pending');
-    expect(await handlers.release.execute()).toBe(0);
-    approvalStatus.failWith = new Error('RPC unavailable');
-    expect(await handlers.release.execute()).toBe(0);
-    approvalStatus.failWith = undefined;
-    await expect(handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: 45 })))
-      .rejects.toMatchObject({ code: 'BUDGET_RESERVED' });
-    expect(await reserve(sheet.id!, 'wrong-request')).toMatchObject({ allowed: false });
-    approvalStatus.statuses.set('r2', status);
-    expect(await handlers.release.execute()).toBe(1);
-    expect(await handlers.release.execute()).toBe(0);
-    expect(await budget.reservation('r2')).toMatchObject({ status: 'released', minutes: 0 });
-    expect((await repo.sheet(sheet.id!))!.reservationRequestId).toBeUndefined();
-    expect((await repo.sheet(sheet.id!))!.currentApprovalRequestId).toBe('r2');
-    await handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: 45 }));
-    expect(await budget.snapshot('project')).toMatchObject({ consumedMinutes: 60, reservedMinutes: 0 });
-  });
+    [60, 'not_found'],
+    [30, 'not_found'],
+    [60, 'rejected'],
+    [30, 'rejected'],
+  ] as const)(
+    'recovers a %i-minute round guard only on confirmed %s',
+    async (minutes, status) => {
+      const entry = await log();
+      const sheet = await submit();
+      await decide(sheet.id!, 'r1');
+      await submit(true);
+      await handlers.reviewUpdate.execute(
+        new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+          durationMinutes: minutes,
+        }),
+      );
+      await repo.attachApprovalRequest(sheet.id!, 'r2');
+      await reserve(sheet.id!, 'r2');
+      const guard = (await budget.reservation('r2'))!;
+      expect(guard).toMatchObject({
+        minutes: 0,
+        status: 'guarded',
+        createdAt: clock.now(),
+        expiresAt: expect.any(Date),
+      });
+      expect(await handlers.release.execute()).toBe(0);
+      budget.expire('r2', new Date('2020-01-01'));
+      approvalStatus.statuses.set('r2', 'pending');
+      expect(await handlers.release.execute()).toBe(0);
+      approvalStatus.failWith = new Error('RPC unavailable');
+      expect(await handlers.release.execute()).toBe(0);
+      approvalStatus.failWith = undefined;
+      await expect(
+        handlers.reviewUpdate.execute(
+          new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+            durationMinutes: 45,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: 'BUDGET_RESERVED' });
+      expect(await reserve(sheet.id!, 'wrong-request')).toMatchObject({
+        allowed: false,
+      });
+      approvalStatus.statuses.set('r2', status);
+      expect(await handlers.release.execute()).toBe(1);
+      expect(await handlers.release.execute()).toBe(0);
+      expect(await budget.reservation('r2')).toMatchObject({
+        status: 'released',
+        minutes: 0,
+      });
+      expect(
+        (await repo.sheet(sheet.id!))!.reservationRequestId,
+      ).toBeUndefined();
+      expect((await repo.sheet(sheet.id!))!.currentApprovalRequestId).toBe(
+        'r2',
+      );
+      await handlers.reviewUpdate.execute(
+        new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+          durationMinutes: 45,
+        }),
+      );
+      expect(await budget.snapshot('project')).toMatchObject({
+        consumedMinutes: 60,
+        reservedMinutes: 0,
+      });
+    },
+  );
 
-  it.each([60, 30])('keeps an approved %i-minute guard until the signed decision applies', async (minutes) => {
-    const entry = await log();
-    const sheet = await submit();
-    await decide(sheet.id!, 'r1');
-    await submit(true);
-    await handlers.reviewUpdate.execute(new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, { durationMinutes: minutes }));
-    await reserve(sheet.id!, 'r2');
-    budget.rows.get('r2')!.expiresAt = new Date('2020-01-01');
-    approvalStatus.statuses.set('r2', 'approved');
-    expect(await handlers.release.execute()).toBe(0);
-    expect(await budget.reservation('r2')).toMatchObject({ status: 'guarded', minutes: 0 });
-    expect(await budget.snapshot('project')).toMatchObject({ consumedMinutes: 60, reservedMinutes: 0 });
-    await decide(sheet.id!, 'r2');
-    expect(await decide(sheet.id!, 'r2')).toBe('ignored');
-    expect(await budget.snapshot('project')).toMatchObject({ consumedMinutes: minutes, reservedMinutes: 0 });
-    expect(await budget.reservation('r2')).toMatchObject({ status: 'committed', minutes: minutes - 60 });
-  });
+  it.each([60, 30])(
+    'keeps an approved %i-minute guard until the signed decision applies',
+    async (minutes) => {
+      const entry = await log();
+      const sheet = await submit();
+      await decide(sheet.id!, 'r1');
+      await submit(true);
+      await handlers.reviewUpdate.execute(
+        new ReviewUpdateEntryCommand(sm, sheet.id!, entry.id, {
+          durationMinutes: minutes,
+        }),
+      );
+      await reserve(sheet.id!, 'r2');
+      budget.expire('r2', new Date('2020-01-01'));
+      approvalStatus.statuses.set('r2', 'approved');
+      expect(await handlers.release.execute()).toBe(0);
+      expect(await budget.reservation('r2')).toMatchObject({
+        status: 'guarded',
+        minutes: 0,
+      });
+      expect(await budget.snapshot('project')).toMatchObject({
+        consumedMinutes: 60,
+        reservedMinutes: 0,
+      });
+      await decide(sheet.id!, 'r2');
+      expect(await decide(sheet.id!, 'r2')).toBe('ignored');
+      expect(await budget.snapshot('project')).toMatchObject({
+        consumedMinutes: minutes,
+        reservedMinutes: 0,
+      });
+      expect(await budget.reservation('r2')).toMatchObject({
+        status: 'committed',
+        minutes: minutes - 60,
+      });
+    },
+  );
 
   it('continues cleanup past kept guards and cannot clear a different request guard', async () => {
     await log();
@@ -363,17 +420,32 @@ describe('approved timesheet resubmission (RS-D1..RS-D6)', () => {
     await decide(sheet.id!, 'r1');
     await submit(true);
     await reserve(sheet.id!, 'r2');
-    const guard = budget.rows.get('r2')!;
-    guard.expiresAt = new Date('2020-01-01');
-    budget.rows.set('stale-guard', { ...guard, requestId: 'stale-guard' });
+    const guard = budget.expire('r2', new Date('2020-01-01'));
+    budget.rows.set(
+      'stale-guard',
+      BudgetReservation.reconstitute({
+        ...guard.toSnapshot(),
+        requestId: 'stale-guard',
+      }),
+    );
     approvalStatus.statuses.set('r2', 'approved');
     approvalStatus.statuses.set('stale-guard', 'not_found');
     const cleanup = new ReleaseExpiredReservationsHandler(
-      repo, budget, clock, { run: (fn) => fn() }, approvalStatus, undefined, 1,
+      repo,
+      budget,
+      clock,
+      { run: (fn) => fn() },
+      approvalStatus,
+      undefined,
+      1,
     );
     expect(await cleanup.execute()).toBe(1);
-    expect(await budget.reservation('stale-guard')).toMatchObject({ status: 'released' });
-    expect(await repo.sheet(sheet.id!)).toMatchObject({ reservationRequestId: 'r2' });
+    expect(await budget.reservation('stale-guard')).toMatchObject({
+      status: 'released',
+    });
+    expect(await repo.sheet(sheet.id!)).toMatchObject({
+      reservationRequestId: 'r2',
+    });
     expect(await budget.reservation('r2')).toMatchObject({ status: 'guarded' });
   });
 });

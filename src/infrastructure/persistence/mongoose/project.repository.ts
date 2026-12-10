@@ -1,56 +1,13 @@
+import { ProjectPersistenceEntity } from './project-persistence.entity';
+import { persistenceModel } from './persistence-model';
 import type { UnitOfWork } from '@lib-infrastructure/database';
-import { Schema, type Connection, type Model } from 'mongoose';
+import { type Connection, type Model } from 'mongoose';
 import type {
   ProjectRepository,
   ProjectTaskLockExpectation,
 } from '../../../application/ports/resource.ports';
 import type { Project } from '../../../domain/project/project';
-import { fromDocument, toDocument } from './persistence-mapper';
-
-const memberSchema = new Schema(
-  {
-    userId: { type: String, required: true },
-    addedBy: { type: String, required: true },
-    addedAt: { type: Date, required: true },
-    idempotencyKey: String,
-  },
-  { _id: false },
-);
-const projectSchema = new Schema(
-  {
-    _id: String,
-    key: { type: String, required: true },
-    name: { type: String, required: true },
-    description: String,
-    status: String,
-    managerId: String,
-    approvalRevision: { type: Number, min: 0 },
-    managerAssignedBy: String,
-    managerAssignedAt: Date,
-    members: [memberSchema],
-    startDate: String,
-    endDate: String,
-    budgetMinutes: { type: Number, min: 1 },
-    consumedMinutes: { type: Number, min: 0 },
-    reservedMinutes: { type: Number, min: 0 },
-    createdBy: String,
-    idempotencyKey: String,
-    createdAt: { type: Date, required: true },
-    updatedAt: Date,
-    version: Number,
-    deletedAt: Date,
-  },
-  { collection: 'projects', versionKey: false },
-);
-
-projectSchema.index({ key: 1 }, { unique: true });
-projectSchema.index(
-  { createdBy: 1, idempotencyKey: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
-  },
-);
+import { ProjectMapper } from './persistence-mapper';
 
 export class MongoProjectRepository implements ProjectRepository {
   private readonly model: Model<any>;
@@ -58,9 +15,7 @@ export class MongoProjectRepository implements ProjectRepository {
     connection: Connection,
     private readonly uow?: Pick<UnitOfWork, 'currentSession'>,
   ) {
-    this.model =
-      connection.models.ResourceProject ??
-      connection.model('ResourceProject', projectSchema);
+    this.model = persistenceModel(connection, ProjectPersistenceEntity);
   }
   getModel(): Model<any> {
     return this.model;
@@ -76,7 +31,7 @@ export class MongoProjectRepository implements ProjectRepository {
       .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
-    return document ? fromDocument<Project>(document) : null;
+    return document ? ProjectMapper.toDomain(document) : null;
   }
   async findByIdempotency(
     actorId: string,
@@ -87,15 +42,17 @@ export class MongoProjectRepository implements ProjectRepository {
       .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
-    return document ? fromDocument<Project>(document) : null;
+    return document ? ProjectMapper.toDomain(document) : null;
   }
   async create(project: Project): Promise<void> {
     const session = this.uow?.currentSession();
     if (session) {
-      await this.model.create([toDocument(project)], { session });
+      await this.model.create([ProjectMapper.toPersistence(project)], {
+        session,
+      });
       return;
     }
-    await this.model.create(toDocument(project));
+    await this.model.create(ProjectMapper.toPersistence(project));
   }
   async save(project: Project, expectedVersion: number): Promise<boolean> {
     // Budget counters are moved atomically by the budget repository; a full
@@ -104,7 +61,7 @@ export class MongoProjectRepository implements ProjectRepository {
       consumedMinutes: _consumed,
       reservedMinutes: _reserved,
       ...fields
-    } = toDocument(project) as Record<string, unknown>;
+    } = ProjectMapper.toPersistence(project) as Record<string, unknown>;
     // Cast through the schema so dates are stored as dates, as replaceOne did.
     const casted = new this.model(fields).toObject({ depopulate: true });
     const result = await this.model.collection.updateOne(

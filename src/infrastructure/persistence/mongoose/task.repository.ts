@@ -1,52 +1,13 @@
+import {
+  TaskPersistenceEntity,
+  TaskCounterPersistenceEntity,
+} from './task-persistence.entity';
+import { persistenceModel } from './persistence-model';
 import type { UnitOfWork } from '@lib-infrastructure/database';
-import { Schema, type Connection, type Model } from 'mongoose';
+import { type Connection, type Model } from 'mongoose';
 import type { TaskRepository } from '../../../application/ports/resource.ports';
 import type { Task } from '../../../domain/task/task';
-import { fromDocument, toDocument } from './persistence-mapper';
-
-const taskSchema = new Schema(
-  {
-    _id: String,
-    projectId: String,
-    number: { type: Number, required: true },
-    title: String,
-    description: String,
-    status: String,
-    priority: String,
-    assigneeId: { type: String, default: null },
-    reporterId: String,
-    dueDate: String,
-    estimateMinutes: Number,
-    labels: [String],
-    createdBy: String,
-    reviewedBy: String,
-    reviewedAt: Date,
-    reviewNote: String,
-    idempotencyKey: String,
-    createdAt: { type: Date, required: true },
-    updatedAt: Date,
-    version: Number,
-    deletedAt: Date,
-  },
-  { collection: 'tasks', versionKey: false },
-);
-
-const activeOnly = { partialFilterExpression: { deletedAt: null } } as const;
-
-taskSchema.index({ projectId: 1, number: 1 }, { unique: true });
-taskSchema.index(
-  { createdBy: 1, idempotencyKey: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { idempotencyKey: { $type: 'string' } },
-  },
-);
-taskSchema.index({ projectId: 1, assigneeId: 1, status: 1 }, activeOnly);
-
-const counterSchema = new Schema(
-  { _id: String, seq: { type: Number, default: 0 } },
-  { collection: 'task_counters', versionKey: false },
-);
+import { TaskMapper } from './persistence-mapper';
 
 export class MongoTaskRepository implements TaskRepository {
   private readonly model: Model<any>;
@@ -55,12 +16,8 @@ export class MongoTaskRepository implements TaskRepository {
     connection: Connection,
     private readonly uow?: Pick<UnitOfWork, 'currentSession'>,
   ) {
-    this.model =
-      connection.models.ResourceTask ??
-      connection.model('ResourceTask', taskSchema);
-    this.counter =
-      connection.models.ResourceTaskCounter ??
-      connection.model('ResourceTaskCounter', counterSchema);
+    this.model = persistenceModel(connection, TaskPersistenceEntity);
+    this.counter = persistenceModel(connection, TaskCounterPersistenceEntity);
   }
   getModel(): Model<any> {
     return this.model;
@@ -78,7 +35,7 @@ export class MongoTaskRepository implements TaskRepository {
       .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
-    return document ? fromDocument<Task>(document) : null;
+    return document ? TaskMapper.toDomain(document) : null;
   }
   async findByIdempotency(actorId: string, key: string): Promise<Task | null> {
     const document = await this.model
@@ -86,7 +43,7 @@ export class MongoTaskRepository implements TaskRepository {
       .session(this.uow?.currentSession() ?? null)
       .lean()
       .exec();
-    return document ? fromDocument<Task>(document) : null;
+    return document ? TaskMapper.toDomain(document) : null;
   }
   async nextNumber(projectId: string): Promise<number> {
     const result = await this.counter
@@ -102,16 +59,16 @@ export class MongoTaskRepository implements TaskRepository {
   async create(task: Task): Promise<void> {
     const session = this.uow?.currentSession();
     if (session) {
-      await this.model.create([toDocument(task)], { session });
+      await this.model.create([TaskMapper.toPersistence(task)], { session });
       return;
     }
-    await this.model.create(toDocument(task));
+    await this.model.create(TaskMapper.toPersistence(task));
   }
   async save(task: Task, expectedVersion: number): Promise<boolean> {
     const result = await this.model
       .replaceOne(
         { _id: task.id, version: expectedVersion, deletedAt: null },
-        toDocument(task),
+        TaskMapper.toPersistence(task),
         { session: this.uow?.currentSession() },
       )
       .exec();

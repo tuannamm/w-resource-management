@@ -1,10 +1,11 @@
-import type { UnitOfWork } from '@lib-infrastructure/database';
 import {
-  Schema,
-  type ClientSession,
-  type Connection,
-  type Model,
-} from 'mongoose';
+  BudgetReservationMapper,
+  type ReservationRow,
+} from '../persistence-mapper';
+import { BudgetReservationPersistenceEntity } from './budget-reservation-persistence.entity';
+import { persistenceModel } from '../persistence-model';
+import type { UnitOfWork } from '@lib-infrastructure/database';
+import { type ClientSession, type Connection, type Model } from 'mongoose';
 import {
   BudgetRepository,
   type ReserveOutcome,
@@ -15,33 +16,11 @@ import type {
 } from '../../../../domain/time-tracking/time-tracking';
 import { PROJECT_LIST_VIEW_COLLECTION } from '../list-views/list-view.schemas';
 
-type ReservationRow = Omit<BudgetReservation, 'requestId'> & { _id: string };
-
-const reservationSchema = new Schema<ReservationRow>(
-  {
-    _id: String,
-    projectId: { type: String, required: true },
-    timesheetId: { type: String, required: true },
-    minutes: { type: Number, required: true },
-    status: { type: String, required: true },
-    createdAt: { type: Date, required: true },
-    expiresAt: { type: Date, required: true },
-  },
-  { collection: 'budget_reservations', versionKey: false },
-);
-reservationSchema.index({ timesheetId: 1, status: 1 });
-reservationSchema.index({ status: 1, expiresAt: 1 });
-
 interface ProjectBudgetRow {
   _id: string;
   budgetMinutes?: number | null;
   consumedMinutes?: number;
   reservedMinutes?: number;
-}
-
-function reservationOf(row: ReservationRow): BudgetReservation {
-  const { _id, ...rest } = row;
-  return { ...rest, requestId: _id };
 }
 
 /**
@@ -57,9 +36,10 @@ export class MongooseBudgetRepository extends BudgetRepository {
     private readonly uow?: Pick<UnitOfWork, 'currentSession'>,
   ) {
     super();
-    this.model =
-      (connection.models.BudgetReservation as Model<ReservationRow>) ??
-      connection.model<ReservationRow>('BudgetReservation', reservationSchema);
+    this.model = persistenceModel(
+      connection,
+      BudgetReservationPersistenceEntity,
+    );
   }
   async ensureIndexes(): Promise<void> {
     await this.model.createIndexes();
@@ -96,7 +76,7 @@ export class MongooseBudgetRepository extends BudgetRepository {
       .session(this.session() ?? null)
       .lean()
       .exec();
-    return row ? reservationOf(row) : null;
+    return row ? BudgetReservationMapper.toDomain(row) : null;
   }
   private async syncView(projectId: string, session: ClientSession) {
     const row = await this.projects().findOne({ _id: projectId } as never, {
@@ -120,7 +100,8 @@ export class MongooseBudgetRepository extends BudgetRepository {
     reservation: BudgetReservation,
     session: ClientSession,
   ) {
-    const { requestId, ...rest } = reservation;
+    const { _id: requestId, ...rest } =
+      BudgetReservationMapper.toPersistence(reservation);
     await this.model
       .replaceOne(
         { _id: requestId },
@@ -138,6 +119,8 @@ export class MongooseBudgetRepository extends BudgetRepository {
     if (existing && existing.status !== 'released')
       return { ok: true, reservation: existing };
     const { minutes } = reservation;
+    // Project.canReserve is enforced here by the conditional $expr/$inc,
+    // rather than a sum-then-write that could overshoot under concurrent approvals.
     const result = await this.projects().updateOne(
       {
         _id: reservation.projectId,
@@ -168,22 +151,21 @@ export class MongooseBudgetRepository extends BudgetRepository {
       if (!snapshot) throw new Error('Project missing while reserving budget');
       return { ok: false, snapshot };
     }
-    await this.upsertReservation({ ...reservation, status: 'held' }, session);
+    await this.upsertReservation(reservation.hold(), session);
     await this.syncView(reservation.projectId, session);
-    return { ok: true, reservation: { ...reservation, status: 'held' } };
+    return { ok: true, reservation: reservation.hold() };
   }
   async recordGuard(reservation: BudgetReservation): Promise<void> {
     const session = this.requireSession();
-    await this.upsertReservation(
-      { ...reservation, minutes: 0, status: 'guarded' },
-      session,
-    );
+    await this.upsertReservation(reservation.guard(), session);
   }
   private async settle(
     requestId: string,
     to: 'committed' | 'released',
   ): Promise<BudgetReservation | null> {
     const session = this.requireSession();
+    // BudgetReservation.canSettle is enforced atomically by the status predicate,
+    // so retries cannot consume or release the same held minutes twice.
     const row = await this.model
       .findOneAndUpdate(
         {
@@ -196,7 +178,8 @@ export class MongooseBudgetRepository extends BudgetRepository {
       .lean()
       .exec();
     if (!row) return null;
-    if (row.status === 'guarded') return reservationOf({ ...row, status: to });
+    if (row.status === 'guarded')
+      return BudgetReservationMapper.toDomain({ ...row, status: to });
     await this.projects().updateOne(
       { _id: row.projectId } as never,
       {
@@ -208,7 +191,7 @@ export class MongooseBudgetRepository extends BudgetRepository {
       { session },
     );
     await this.syncView(row.projectId, session);
-    return reservationOf({ ...row, status: to });
+    return BudgetReservationMapper.toDomain({ ...row, status: to });
   }
   commit(requestId: string) {
     return this.settle(requestId, 'committed');
@@ -218,10 +201,7 @@ export class MongooseBudgetRepository extends BudgetRepository {
   }
   async commitWithoutHold(reservation: BudgetReservation) {
     const session = this.requireSession();
-    await this.upsertReservation(
-      { ...reservation, status: 'committed' },
-      session,
-    );
+    await this.upsertReservation(reservation.commitWithoutHold(), session);
     await this.projects().updateOne(
       { _id: reservation.projectId } as never,
       [
@@ -251,7 +231,7 @@ export class MongooseBudgetRepository extends BudgetRepository {
       .session(this.session() ?? null)
       .lean()
       .exec();
-    return rows.map(reservationOf);
+    return rows.map(BudgetReservationMapper.toDomain);
   }
   async expiredHeld(now: Date, limit: number, skip = 0) {
     const rows = await this.model

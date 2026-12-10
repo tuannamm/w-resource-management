@@ -1,217 +1,20 @@
-import { Schema, type Connection, type Model } from 'mongoose';
+import {
+  ProjectListViewPersistenceEntity,
+  TaskListViewPersistenceEntity,
+} from './list-view-persistence.entity';
+import { persistenceModel } from '../persistence-model';
+import { type Connection, type Model } from 'mongoose';
 import type {
   ProjectListViewRecord,
   TaskListViewRecord,
 } from '../../../../application/read-models/list-views.types';
-import { PROJECT_NAME_COLLATION } from '../../../../bootstrap/list-specs';
-
-export const PROJECT_LIST_VIEW_COLLECTION = 'project_list_view';
-export const TASK_LIST_VIEW_COLLECTION = 'task_list_view';
-
-const PROJECT_LIST_VIEW_MODEL_NAME = 'ResourceProjectListView';
-const TASK_LIST_VIEW_MODEL_NAME = 'ResourceTaskListView';
-
-const projectTaskCountsSchema = new Schema(
-  {
-    todo: { type: Number, required: true, default: 0 },
-    in_progress: { type: Number, required: true, default: 0 },
-    in_review: { type: Number, required: true, default: 0 },
-    done: { type: Number, required: true, default: 0 },
-  },
-  { _id: false },
-);
-
-export const projectListViewSchema = new Schema(
-  {
-    _id: { type: String, required: true },
-    name: { type: String, required: true },
-    key: { type: String, required: true },
-    status: { type: String, required: true },
-    managerId: { type: String, required: true },
-    managerName: { type: String, default: null },
-    memberCount: { type: Number, required: true },
-    participantIds: { type: [String], required: true },
-    taskCounts: { type: projectTaskCountsSchema, required: true },
-    budgetMinutes: { type: Number, default: null },
-    consumedMinutes: { type: Number, default: 0 },
-    reservedMinutes: { type: Number, default: 0 },
-    lastActivityAt: { type: Date, required: true },
-    createdAt: { type: Date, required: true },
-    sourceVersion: { type: Number, required: true },
-    managerNameVersion: { type: Number, required: true, default: 0 },
-  },
-  { collection: PROJECT_LIST_VIEW_COLLECTION, versionKey: false },
-);
-
-const viCollation = { collation: PROJECT_NAME_COLLATION } as const;
-
-projectListViewSchema.index({ createdAt: 1, _id: 1 });
-projectListViewSchema.index({ name: 1, _id: 1 }, viCollation);
-projectListViewSchema.index({ key: 1, _id: 1 });
-
-projectListViewSchema.index({ status: 1, createdAt: 1, _id: 1 });
-projectListViewSchema.index({ status: 1, name: 1, _id: 1 }, viCollation);
-projectListViewSchema.index({ status: 1, key: 1, _id: 1 });
-
-projectListViewSchema.index({ participantIds: 1, createdAt: 1, _id: 1 });
-projectListViewSchema.index(
-  { participantIds: 1, name: 1, _id: 1 },
-  viCollation,
-);
-projectListViewSchema.index({ participantIds: 1, key: 1, _id: 1 });
-
-projectListViewSchema.index({
-  participantIds: 1,
-  status: 1,
-  createdAt: 1,
-  _id: 1,
-});
-projectListViewSchema.index(
-  { participantIds: 1, status: 1, name: 1, _id: 1 },
-  viCollation,
-);
-projectListViewSchema.index({ participantIds: 1, status: 1, key: 1, _id: 1 });
-projectListViewSchema.index({ managerId: 1 });
-
-const taskApprovalSchema = new Schema(
-  {
-    pending: { type: Boolean, required: true },
-    requestId: { type: String, required: false },
-    approverIds: { type: [String], required: true },
-  },
-  { _id: false },
-);
-
-export const taskListViewSchema = new Schema(
-  {
-    _id: { type: String, required: true },
-    projectId: { type: String, required: true },
-    projectKey: { type: String, required: true },
-    projectName: { type: String, required: true },
-    key: { type: String, required: true },
-    number: { type: Number, required: true },
-    title: { type: String, required: true },
-    status: { type: String, required: true },
-    priority: { type: String, required: true },
-    dueDate: { type: String, default: null },
-    assigneeId: { type: String, default: null },
-    assigneeName: { type: String, default: null },
-    participantIds: { type: [String], required: true },
-    approval: { type: taskApprovalSchema, default: null },
-    updatedAt: { type: Date, required: true },
-    createdAt: { type: Date, required: true },
-    sourceVersion: { type: Number, required: true },
-    assigneeNameVersion: { type: Number, required: true, default: 0 },
-    decidedRequestIds: { type: [String], required: true, default: [] },
-  },
-  { collection: TASK_LIST_VIEW_COLLECTION, versionKey: false },
-);
-
-taskListViewSchema.index({ projectId: 1, number: 1, _id: 1 });
-taskListViewSchema.index({ projectId: 1, createdAt: 1, _id: 1 });
-taskListViewSchema.index({ projectId: 1, status: 1, number: 1, _id: 1 });
-taskListViewSchema.index({ projectId: 1, status: 1, createdAt: 1, _id: 1 });
-taskListViewSchema.index({ projectId: 1, assigneeId: 1, number: 1, _id: 1 });
-taskListViewSchema.index({ projectId: 1, assigneeId: 1, createdAt: 1, _id: 1 });
-taskListViewSchema.index({ projectId: 1, priority: 1, number: 1, _id: 1 });
-taskListViewSchema.index({ projectId: 1, priority: 1, createdAt: 1, _id: 1 });
-
-taskListViewSchema.index({
-  projectId: 1,
-  participantIds: 1,
-  number: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  projectId: 1,
-  participantIds: 1,
-  createdAt: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  projectId: 1,
-  participantIds: 1,
-  status: 1,
-  number: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  projectId: 1,
-  participantIds: 1,
-  status: 1,
-  createdAt: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  projectId: 1,
-  participantIds: 1,
-  assigneeId: 1,
-  number: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  projectId: 1,
-  participantIds: 1,
-  assigneeId: 1,
-  createdAt: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  projectId: 1,
-  participantIds: 1,
-  priority: 1,
-  number: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  projectId: 1,
-  participantIds: 1,
-  priority: 1,
-  createdAt: 1,
-  _id: 1,
-});
-
-taskListViewSchema.index({ assigneeId: 1 });
-
-taskListViewSchema.index({
-  assigneeId: 1,
-  participantIds: 1,
-  number: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  assigneeId: 1,
-  participantIds: 1,
-  createdAt: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  assigneeId: 1,
-  participantIds: 1,
-  status: 1,
-  number: 1,
-  _id: 1,
-});
-taskListViewSchema.index({
-  assigneeId: 1,
-  participantIds: 1,
-  status: 1,
-  createdAt: 1,
-  _id: 1,
-});
 
 export function getProjectListViewModel(connection: Connection): Model<any> {
-  return (
-    connection.models[PROJECT_LIST_VIEW_MODEL_NAME] ??
-    connection.model(PROJECT_LIST_VIEW_MODEL_NAME, projectListViewSchema)
-  );
+  return persistenceModel(connection, ProjectListViewPersistenceEntity);
 }
 
 export function getTaskListViewModel(connection: Connection): Model<any> {
-  return (
-    connection.models[TASK_LIST_VIEW_MODEL_NAME] ??
-    connection.model(TASK_LIST_VIEW_MODEL_NAME, taskListViewSchema)
-  );
+  return persistenceModel(connection, TaskListViewPersistenceEntity);
 }
 
 function toIsoString(value: unknown): string {
@@ -315,3 +118,8 @@ export function fromTaskListViewDocument(
     sourceVersion: document.sourceVersion,
   };
 }
+
+export {
+  PROJECT_LIST_VIEW_COLLECTION,
+  TASK_LIST_VIEW_COLLECTION,
+} from './list-view-persistence.entity';

@@ -1,9 +1,10 @@
+import { Project } from '../../../domain/project/project';
+import { Task } from '../../../domain/task/task';
 import type { Connection } from 'mongoose';
 import type { UnitOfWork } from '@lib-infrastructure/database';
 import { MongoTaskRepository } from './task.repository';
 import { MongoProjectRepository } from './project.repository';
 import { fromDocument } from './persistence-mapper';
-import type { Task } from '../../../domain/task/task';
 
 it('uses the current transaction session for the task/project reads, manager lock, and task save', async () => {
   const session = { marker: 'transaction-session' };
@@ -19,7 +20,9 @@ it('uses the current transaction session for the task/project reads, manager loc
     session: jest.fn().mockReturnThis(),
     exec: countExec,
   };
-  const updateMany = jest.fn(() => ({ exec: async () => ({ modifiedCount: 1 }) }));
+  const updateMany = jest.fn(() => ({
+    exec: async () => ({ modifiedCount: 1 }),
+  }));
   const model = {
     findOne: jest.fn(() => query),
     create: jest.fn(async () => undefined),
@@ -33,9 +36,9 @@ it('uses the current transaction session for the task/project reads, manager loc
   };
   const connection = {
     models: {
-      ResourceTask: model,
-      ResourceTaskCounter: {},
-      ResourceProject: model,
+      tasks: model,
+      task_counters: {},
+      projects: model,
     },
   } as unknown as Connection;
   const uow = { currentSession } as unknown as UnitOfWork;
@@ -51,23 +54,39 @@ it('uses the current transaction session for the task/project reads, manager loc
     [session],
     [session],
   ]);
-  await projects.create({ id: 'project-new', key: 'PRJ', version: 1 } as any);
+  await projects.create(
+    Project.reconstitute({ id: 'project-new', key: 'PRJ', version: 1 } as any),
+  );
   expect(model.create).toHaveBeenCalledWith(
     [expect.objectContaining({ _id: 'project-new', key: 'PRJ', version: 1 })],
     { session },
   );
   expect(await tasks.countOpen('project', 'member')).toBe(2);
   expect(countQuery.session).toHaveBeenCalledWith(session);
-  expect(await tasks.reassignOpen('project', 'member', 'pm-1', '2026-12-09T00:00:00.000Z')).toBe(1);
+  expect(
+    await tasks.reassignOpen(
+      'project',
+      'member',
+      'pm-1',
+      '2026-12-09T00:00:00.000Z',
+    ),
+  ).toBe(1);
   expect(updateMany).toHaveBeenCalledWith(
-    { projectId: 'project', assigneeId: 'member', status: { $ne: 'done' }, deletedAt: null },
+    {
+      projectId: 'project',
+      assigneeId: 'member',
+      status: { $ne: 'done' },
+      deletedAt: null,
+    },
     {
       $set: { assigneeId: 'pm-1', updatedAt: '2026-12-09T00:00:00.000Z' },
       $inc: { version: 1 },
     },
     { session },
   );
-  await tasks.create({ id: 'task-new', status: 'todo', version: 1 } as Task);
+  await tasks.create(
+    Task.reconstitute({ id: 'task-new', status: 'todo', version: 1 }) as Task,
+  );
   expect(model.create).toHaveBeenCalledWith(
     [expect.objectContaining({ _id: 'task-new', status: 'todo', version: 1 })],
     { session },
@@ -102,9 +121,18 @@ it('uses the current transaction session for the task/project reads, manager loc
     { returnDocument: 'after', session },
   );
   expect(
-    fromDocument({ _id: 'project', name: 'P', managerLockSeq: 3, taskLockSeq: 2 }),
+    fromDocument({
+      _id: 'project',
+      name: 'P',
+      managerLockSeq: 3,
+      taskLockSeq: 2,
+    }),
   ).toEqual({ id: 'project', name: 'P' });
-  const task = { id: 'task', status: 'done', version: 2 } as Task;
+  const task = Task.reconstitute({
+    id: 'task',
+    status: 'done',
+    version: 2,
+  }) as Task;
   await tasks.save(task, 1);
   expect(model.replaceOne).toHaveBeenCalledWith(
     { _id: 'task', version: 1, deletedAt: null },

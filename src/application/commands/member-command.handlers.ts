@@ -49,13 +49,11 @@ export class AddProjectMemberHandler {
     const idempotentPrior = candidateProject.members.find(
       (member) => member.userId === userId,
     );
-    if (
-      !(
-        key &&
-        idempotentPrior?.idempotencyKey === key &&
-        idempotentPrior.addedBy === actor.userId
-      )
-    ) {
+    if (!(
+      key &&
+      idempotentPrior?.idempotencyKey === key &&
+      idempotentPrior.addedBy === actor.userId
+    )) {
       await requireNotSeniorManager(this.authz, userId);
     }
     return this.uow.run(async () => {
@@ -130,9 +128,7 @@ export class RemoveProjectMemberHandler {
       }
       // A retry after membership removal only needs to finish task cleanup.
       if (!isMember) return { reassignedTaskCount };
-      project.members = project.members.filter(
-        (member) => member.userId !== userId,
-      );
+      project.removeMember(userId);
       await saveProject(this.projects, this.clock, project);
       await this.listViews.onProjectParticipantsChanged(project);
       // Catch assignments between the first pass and membership removal.

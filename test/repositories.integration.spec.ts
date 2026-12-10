@@ -1,3 +1,5 @@
+import { Task } from '../src/domain/task/task';
+import { Project } from '../src/domain/project/project';
 import { assertIndexedList } from '@lib-infrastructure/database';
 import { PaginationError } from '@lib-infrastructure/pagination';
 import { createConnection, type Connection } from 'mongoose';
@@ -7,8 +9,6 @@ import {
   buildTaskListViewRecord,
 } from '../src/application/read-models/list-view.mappers';
 import { projectListSpec, taskListSpec } from '../src/bootstrap/list-specs';
-import type { Project } from '../src/domain/project/project';
-import type { Task } from '../src/domain/task/task';
 import {
   MongoProjectListViewRepository,
   MongoTaskListViewRepository,
@@ -28,43 +28,45 @@ let tasks: MongoTaskRepository;
 let projectViews: MongoProjectListViewRepository;
 let taskViews: MongoTaskListViewRepository;
 const now = '2026-11-30T00:00:00.000Z';
-const project = (
-  id: string,
-  key: string,
-  idempotencyKey?: string,
-): Project => ({
-  id,
-  key,
-  name: 'Project',
-  status: 'active',
-  managerId: 'manager',
-  managerAssignedBy: 'creator',
-  managerAssignedAt: now,
-  members: [],
-  createdBy: 'creator',
-  ...(idempotencyKey ? { idempotencyKey } : {}),
-  createdAt: now,
-  updatedAt: now,
-  version: 1,
-  deletedAt: null,
-});
-const task = (id: string, number: number, idempotencyKey?: string): Task => ({
-  id,
-  projectId: 'project',
-  number,
-  title: 'Task',
-  status: 'todo',
-  priority: 'medium',
-  assigneeId: null,
-  reporterId: 'creator',
-  labels: [],
-  createdBy: 'creator',
-  ...(idempotencyKey ? { idempotencyKey } : {}),
-  createdAt: now,
-  updatedAt: now,
-  version: 1,
-  deletedAt: null,
-});
+const project = (id: string, key: string, idempotencyKey?: string): Project =>
+  Project.reconstitute({
+    id,
+    key,
+    name: 'Project',
+    status: 'active',
+    managerId: 'manager',
+    managerAssignedBy: 'creator',
+    managerAssignedAt: now,
+    members: [],
+    createdBy: 'creator',
+    ...(idempotencyKey
+      ? Project.reconstitute({ idempotencyKey })
+      : Project.reconstitute({})),
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+    deletedAt: null,
+  });
+const task = (id: string, number: number, idempotencyKey?: string): Task =>
+  Task.reconstitute({
+    id,
+    projectId: 'project',
+    number,
+    title: 'Task',
+    status: 'todo',
+    priority: 'medium',
+    assigneeId: null,
+    reporterId: 'creator',
+    labels: [],
+    createdBy: 'creator',
+    ...(idempotencyKey
+      ? Task.reconstitute({ idempotencyKey })
+      : Task.reconstitute({})),
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+    deletedAt: null,
+  });
 
 beforeAll(async () => {
   connection = await createConnection(
@@ -198,7 +200,9 @@ test('project_list_view passes assertIndexedList across all shapes/sorts, handle
     p.createdAt = new Date(baseMs + Math.floor(i / 3) * 1000).toISOString();
     docs.push(toProjectListViewDocument(buildProjectListViewRecord(p, null)));
   }
-  await connection.db!.collection(PROJECT_LIST_VIEW_COLLECTION).insertMany(docs as any[]);
+  await connection
+    .db!.collection(PROJECT_LIST_VIEW_COLLECTION)
+    .insertMany(docs as any[]);
 
   await assertIndexedList(projectViews.getModel(), projectListSpec, {
     sampleFilters: {
@@ -215,10 +219,12 @@ test('project_list_view passes assertIndexedList across all shapes/sorts, handle
   pEmoji.name = longEmoji;
   const pVi = project('00000000-0000-4000-8000-000000000e02', 'VIET01');
   pVi.name = longVi;
-  await connection.db!.collection(PROJECT_LIST_VIEW_COLLECTION).insertMany([
-    toProjectListViewDocument(buildProjectListViewRecord(pEmoji, null)),
-    toProjectListViewDocument(buildProjectListViewRecord(pVi, null)),
-  ] as any[]);
+  await connection
+    .db!.collection(PROJECT_LIST_VIEW_COLLECTION)
+    .insertMany([
+      toProjectListViewDocument(buildProjectListViewRecord(pEmoji, null)),
+      toProjectListViewDocument(buildProjectListViewRecord(pVi, null)),
+    ] as any[]);
 
   const emojiAndViSeen: string[] = [];
   let nameCursor: string | undefined;
@@ -296,7 +302,9 @@ test('task_list_view passes assertIndexedList across all shapes/sorts, excludes 
     t.assigneeId = i % 4 === 0 ? 'user-b' : 'user-a';
     t.createdAt = new Date(baseMs + Math.floor(i / 2) * 1000).toISOString();
     t.updatedAt = t.createdAt;
-    viewDocs.push(toTaskListViewDocument(buildTaskListViewRecord(t, owner, null)));
+    viewDocs.push(
+      toTaskListViewDocument(buildTaskListViewRecord(t, owner, null)),
+    );
   }
 
   for (let i = 1; i <= 80; i++) {
@@ -307,11 +315,15 @@ test('task_list_view passes assertIndexedList across all shapes/sorts, excludes 
     historical.status = 'done';
     historical.assigneeId = 'user-a';
     historical.createdAt = new Date(
-      isBefore ? baseMs - 10_000_000 + i * 1000 : baseMs + 10_000_000 + i * 1000,
+      isBefore
+        ? baseMs - 10_000_000 + i * 1000
+        : baseMs + 10_000_000 + i * 1000,
     ).toISOString();
     historical.updatedAt = historical.createdAt;
     viewDocs.push(
-      toTaskListViewDocument(buildTaskListViewRecord(historical, oldProj, null)),
+      toTaskListViewDocument(
+        buildTaskListViewRecord(historical, oldProj, null),
+      ),
     );
   }
 
@@ -320,7 +332,10 @@ test('task_list_view passes assertIndexedList across all shapes/sorts, excludes 
     (_, i) => `many-proj-${String(i + 1).padStart(2, '0')}`,
   );
   for (let i = 0; i < fortyProjects.length; i++) {
-    const manyProj = project(fortyProjects[i], `MP${String(i + 1).padStart(2, '0')}`);
+    const manyProj = project(
+      fortyProjects[i],
+      `MP${String(i + 1).padStart(2, '0')}`,
+    );
     manyProj.managerId = 'user-many';
     for (let j = 0; j < 2; j++) {
       const idx = i * 2 + j + 1;
@@ -335,7 +350,9 @@ test('task_list_view passes assertIndexedList across all shapes/sorts, excludes 
       );
     }
   }
-  await connection.db!.collection(TASK_LIST_VIEW_COLLECTION).insertMany(viewDocs as any[]);
+  await connection
+    .db!.collection(TASK_LIST_VIEW_COLLECTION)
+    .insertMany(viewDocs as any[]);
 
   const taskIndexes = await taskViews.getModel().collection.indexes();
   const indexKeys = taskIndexes.map((idx) => Object.keys(idx.key ?? {}));
@@ -412,9 +429,9 @@ test('task_list_view passes assertIndexedList across all shapes/sorts, excludes 
     anchor: 'task-004', // assigned to user-b -> outside baseScope!
   });
   expect(myTasks.items.every((t) => t.assigneeId === 'user-a')).toBe(true);
-  expect(
-    myTasks.items.every((t) => t.projectId !== 'old-removed-proj'),
-  ).toBe(true);
+  expect(myTasks.items.every((t) => t.projectId !== 'old-removed-proj')).toBe(
+    true,
+  );
   expect(myTasks.pageInfo.hasPrev).toBe(false);
 
   const expectCursorMismatch = async (promise: Promise<unknown>) => {
@@ -455,10 +472,16 @@ test('task_list_view passes assertIndexedList across all shapes/sorts, excludes 
       cursor: myTasksCursor,
     }),
   );
-  await connection.db!.collection(PROJECT_LIST_VIEW_COLLECTION).insertMany([
-    toProjectListViewDocument(buildProjectListViewRecord(project('r1-p-1', 'R1P1'), null)),
-    toProjectListViewDocument(buildProjectListViewRecord(project('r1-p-2', 'R1P2'), null)),
-  ] as any[]);
+  await connection
+    .db!.collection(PROJECT_LIST_VIEW_COLLECTION)
+    .insertMany([
+      toProjectListViewDocument(
+        buildProjectListViewRecord(project('r1-p-1', 'R1P1'), null),
+      ),
+      toProjectListViewDocument(
+        buildProjectListViewRecord(project('r1-p-2', 'R1P2'), null),
+      ),
+    ] as any[]);
   const projectPage = await projectViews.list({
     sort: 'createdAt',
     order: 'desc',

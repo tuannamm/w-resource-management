@@ -1,14 +1,15 @@
+import { Project } from '../../domain/project/project';
 import {
   ServiceRpcError,
   ServiceRpcRemoteError,
 } from '@org/service-discovery-client';
 import { DiscoveredActivityLogClient } from '../../infrastructure/activity-log.client';
 import { ListProjectActivitiesHandler } from './project-activities';
-const project = {
+const project = Project.reconstitute({
   id: 'p',
   managerId: 'manager',
   members: [{ userId: 'member' }],
-};
+});
 const page = {
   items: [],
   pageInfo: {

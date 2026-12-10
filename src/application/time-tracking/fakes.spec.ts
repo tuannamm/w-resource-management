@@ -1,3 +1,4 @@
+import { Project } from '../../domain/project/project';
 import {
   ApprovalRequestStatusPort,
   type ApprovalRequestStatus,
@@ -15,11 +16,11 @@ import {
 } from './ports';
 import {
   fail,
-  type BudgetReservation,
+  BudgetReservation,
   type BudgetSnapshot,
   type ProjectFacts,
-  type TimeEntry,
-  type Timesheet,
+  TimeEntry,
+  Timesheet,
 } from '../../domain/time-tracking/time-tracking';
 export class FakeRepository extends TimeTrackingRepository {
   entryRows = new Map<string, TimeEntry>();
@@ -115,7 +116,10 @@ export class FakeRepository extends TimeTrackingRepository {
     ) {
       fail('CONCURRENT_UPDATE');
     }
-    this.entryRows.set(entry.id, { ...entry });
+    this.entryRows.set(
+      entry.id,
+      TimeEntry.reconstitute({ ...entry.toSnapshot() }),
+    );
   }
   async deleteEntry(id: string, userId: string, expectedVersion?: number) {
     const current = this.entryRows.get(id);
@@ -141,15 +145,18 @@ export class FakeRepository extends TimeTrackingRepository {
       if (existing.status === 'submitted') fail('TIMESHEET_LOCKED');
       return;
     }
-    this.sheetRows.set(newSheetId, {
-      id: newSheetId,
-      projectId,
-      weekStart,
-      status: 'draft',
-      createdAt: now,
-      updatedAt: now,
-      version: 0,
-    });
+    this.sheetRows.set(
+      newSheetId,
+      Timesheet.reconstitute({
+        id: newSheetId,
+        projectId,
+        weekStart,
+        status: 'draft',
+        createdAt: now,
+        updatedAt: now,
+        version: 0,
+      }),
+    );
   }
   async sheetForWeek(projectId: string, weekStart: string) {
     return (
@@ -197,10 +204,13 @@ export class FakeRepository extends TimeTrackingRepository {
         row.currentApprovalRequestId !== requestId)
     )
       return false;
-    this.sheetRows.set(sheetId, {
-      ...row,
-      currentApprovalRequestId: requestId,
-    });
+    this.sheetRows.set(
+      sheetId,
+      Timesheet.reconstitute({
+        ...row.toSnapshot(),
+        currentApprovalRequestId: requestId,
+      }),
+    );
     return true;
   }
   async lockSheetForEdit(sheetId: string) {
@@ -217,20 +227,34 @@ export class FakeRepository extends TimeTrackingRepository {
       (row.reservationRequestId && row.reservationRequestId !== requestId)
     )
       return false;
-    this.sheetRows.set(sheetId, { ...row, reservationRequestId: requestId });
+    this.sheetRows.set(
+      sheetId,
+      Timesheet.reconstitute({
+        ...row.toSnapshot(),
+        reservationRequestId: requestId,
+      }),
+    );
     return true;
   }
   async clearReservation(sheetId: string, requestId: string) {
     const row = this.sheetRows.get(sheetId);
     if (row?.reservationRequestId !== requestId) return;
-    const { reservationRequestId: _drop, ...rest } = row;
-    this.sheetRows.set(sheetId, rest);
+    const { reservationRequestId: _drop, ...rest } = row.toSnapshot();
+    this.sheetRows.set(sheetId, Timesheet.reconstitute(rest));
   }
 }
 /** In-memory budget with the same arithmetic as the Mongo repository. */
 export class FakeBudget extends BudgetRepository {
   snapshots = new Map<string, BudgetSnapshot>();
   rows = new Map<string, BudgetReservation>();
+  expire(requestId: string, expiresAt: Date): BudgetReservation {
+    const expired = BudgetReservation.reconstitute({
+      ...this.rows.get(requestId)!.toSnapshot(),
+      expiresAt,
+    });
+    this.rows.set(requestId, expired);
+    return expired;
+  }
   setProject(projectId: string, budgetMinutes: number | null) {
     this.snapshots.set(projectId, {
       projectId,
@@ -257,27 +281,38 @@ export class FakeBudget extends BudgetRepository {
     )
       return { ok: false, snapshot: { ...snap } };
     snap.reservedMinutes += reservation.minutes;
-    const held = { ...reservation, status: 'held' as const };
+    const held = BudgetReservation.reconstitute({
+      ...reservation.toSnapshot(),
+      status: 'held' as const,
+    });
     this.rows.set(held.requestId, held);
     return { ok: true, reservation: held };
   }
   async recordGuard(reservation: BudgetReservation) {
-    this.rows.set(reservation.requestId, {
-      ...reservation,
-      minutes: 0,
-      status: 'guarded',
-    });
+    this.rows.set(
+      reservation.requestId,
+      BudgetReservation.reconstitute({
+        ...reservation.toSnapshot(),
+        minutes: 0,
+        status: 'guarded',
+      }),
+    );
   }
   private settle(requestId: string, to: 'committed' | 'released') {
     const row = this.rows.get(requestId);
     if (
       !row ||
-      (row.status !== 'held' && !(to === 'released' && row.status === 'guarded'))
-    ) return null;
+      (row.status !== 'held' &&
+        !(to === 'released' && row.status === 'guarded'))
+    )
+      return null;
     const snap = this.snapshots.get(row.projectId)!;
     snap.reservedMinutes -= row.minutes;
     if (to === 'committed') snap.consumedMinutes += row.minutes;
-    const next = { ...row, status: to };
+    const next = BudgetReservation.reconstitute({
+      ...row.toSnapshot(),
+      status: to,
+    });
     this.rows.set(requestId, next);
     return next;
   }
@@ -293,10 +328,13 @@ export class FakeBudget extends BudgetRepository {
       0,
       snapshot.consumedMinutes + reservation.minutes,
     );
-    this.rows.set(reservation.requestId, {
-      ...reservation,
-      status: 'committed',
-    });
+    this.rows.set(
+      reservation.requestId,
+      BudgetReservation.reconstitute({
+        ...reservation.toSnapshot(),
+        status: 'committed',
+      }),
+    );
   }
   async heldForTimesheet(timesheetId: string) {
     return [...this.rows.values()].filter(
@@ -305,8 +343,10 @@ export class FakeBudget extends BudgetRepository {
   }
   async expiredHeld(now: Date, limit: number, skip = 0) {
     return [...this.rows.values()]
-      .filter((row) =>
-        (row.status === 'held' || row.status === 'guarded') && row.expiresAt < now,
+      .filter(
+        (row) =>
+          (row.status === 'held' || row.status === 'guarded') &&
+          row.expiresAt < now,
       )
       .slice(skip, skip + limit)
       .map((row) => row.requestId);
@@ -322,13 +362,13 @@ export class FakeApprovalStatus extends ApprovalRequestStatusPort {
   }
 }
 export class FakeFacts extends ProjectFactsPort {
-  value: ProjectFacts | null = {
+  value: ProjectFacts | null = Project.reconstitute({
     id: 'project',
     name: 'Project',
     status: 'active',
     managerId: 'pm',
     members: [{ userId: 'owner' }],
-  };
+  });
   validTask = true;
   async project(_id: string) {
     return this.value;

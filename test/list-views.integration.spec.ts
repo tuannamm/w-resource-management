@@ -1,3 +1,4 @@
+import { Task } from '../src/domain/task/task';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import {
@@ -75,11 +76,7 @@ async function freePort(): Promise<number> {
 
 async function until<T>(
   fn: () =>
-    | Promise<T | false | null | undefined>
-    | T
-    | false
-    | null
-    | undefined,
+    Promise<T | false | null | undefined> | T | false | null | undefined,
   timeoutMs = 15_000,
 ): Promise<T> {
   const deadline = Date.now() + timeoutMs;
@@ -419,9 +416,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     });
 
     // Set manager -> updates managerName (username fallback), participantIds, and pending approverIds
-    await commandBus.execute(
-      new SetProjectManagerCommand(admin, p1.id, pm2Id),
-    );
+    await commandBus.execute(new SetProjectManagerCommand(admin, p1.id, pm2Id));
     expect(await projectViews.findOne({ _id: p1.id })).toMatchObject({
       managerId: pm2Id,
       managerName: 'pm2_handle',
@@ -604,22 +599,24 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     await commandBus.execute(
       new UpdateTaskCommand(admin, task.id, { title: 'Version 2 Title' }),
     );
-    await projector.onTaskUpdated({
-      id: task.id,
-      projectId: project.id,
-      number: 1,
-      title: 'Stale Version 1 Title',
-      status: 'todo',
-      priority: 'low',
-      assigneeId: null,
-      reporterId: adminId,
-      labels: [],
-      createdBy: adminId,
-      createdAt: task.createdAt,
-      updatedAt: '2026-12-01T00:00:00.000Z',
-      version: 1,
-      deletedAt: null,
-    });
+    await projector.onTaskUpdated(
+      Task.reconstitute({
+        id: task.id,
+        projectId: project.id,
+        number: 1,
+        title: 'Stale Version 1 Title',
+        status: 'todo',
+        priority: 'low',
+        assigneeId: null,
+        reporterId: adminId,
+        labels: [],
+        createdBy: adminId,
+        createdAt: task.createdAt,
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        version: 1,
+        deletedAt: null,
+      }),
+    );
     expect(await taskViews.findOne({ _id: task.id })).toMatchObject({
       title: 'Version 2 Title',
       sourceVersion: 2,
@@ -902,7 +899,10 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       },
     ]);
 
-    const admin = { userId: pmId, permissions: new Set(['projects:manage-all']) };
+    const admin = {
+      userId: pmId,
+      permissions: new Set(['projects:manage-all']),
+    };
     const p1 = await commandBus.execute(
       new CreateProjectCommand(admin, {
         key: 'B2N',
@@ -1057,10 +1057,12 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     });
 
     // Reassign open task also copies current users.profileVersion
-    await connection.db!.collection('users').updateOne(
-      { keycloakUserId: legacyId },
-      { $set: { displayName: 'Legacy DB V4', profileVersion: 4 } },
-    );
+    await connection
+      .db!.collection('users')
+      .updateOne(
+        { keycloakUserId: legacyId },
+        { $set: { displayName: 'Legacy DB V4', profileVersion: 4 } },
+      );
     await commandBus.execute(
       new RemoveProjectMemberCommand(admin, p1.id, memId, legacyId),
     );
@@ -1076,7 +1078,10 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     const pm2Id = randomUUID();
     const pm3Id = randomUUID();
     const memId = randomUUID();
-    const admin = { userId: pm1Id, permissions: new Set(['projects:manage-all']) };
+    const admin = {
+      userId: pm1Id,
+      permissions: new Set(['projects:manage-all']),
+    };
     const mem = { userId: memId, permissions: new Set<string>() };
 
     const p = await commandBus.execute(
@@ -1088,10 +1093,16 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     );
     await commandBus.execute(new AddProjectMemberCommand(admin, p.id, memId));
     const tRace = await commandBus.execute(
-      new CreateTaskCommand(mem, p.id, { title: 'Race Task', assigneeId: memId }),
+      new CreateTaskCommand(mem, p.id, {
+        title: 'Race Task',
+        assigneeId: memId,
+      }),
     );
     const tAuto = await commandBus.execute(
-      new CreateTaskCommand(admin, p.id, { title: 'Auto Approved Task', assigneeId: pm1Id }),
+      new CreateTaskCommand(admin, p.id, {
+        title: 'Auto Approved Task',
+        assigneeId: pm1Id,
+      }),
     );
     await commandBus.execute(
       new ChangeTaskStatusCommand(mem, tRace.id, 'in_progress'),
@@ -1192,7 +1203,9 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       },
     });
     await until(() =>
-      inbox.findOne({ _id: `w-resource-management:${staleApprovedEvt}` as any }),
+      inbox.findOne({
+        _id: `w-resource-management:${staleApprovedEvt}` as any,
+      }),
     );
     expect(await taskViews.findOne({ _id: tRace.id })).toMatchObject({
       status: 'in_review',
@@ -1271,7 +1284,10 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
 
   it('S3: UpdateTaskHandler serializes with concurrent ArchiveProjectHandler and rejected approval skips archived/deleted projects', async () => {
     const pmId = randomUUID();
-    const admin = { userId: pmId, permissions: new Set(['projects:manage-all']) };
+    const admin = {
+      userId: pmId,
+      permissions: new Set(['projects:manage-all']),
+    };
 
     const projectRepo = app!.get<ProjectRepository>(PROJECT_REPOSITORY);
     const taskRepo = app!.get<TaskRepository>(TASK_REPOSITORY);
@@ -1383,7 +1399,10 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
   it('R2: ApplyApprovalDecisionHandler ignores already-decided requestId after resubmit while view.approval is still null (real Mongo rs0 + RabbitMQ)', async () => {
     const pmId = randomUUID();
     const memId = randomUUID();
-    const admin = { userId: pmId, permissions: new Set(['projects:manage-all']) };
+    const admin = {
+      userId: pmId,
+      permissions: new Set(['projects:manage-all']),
+    };
     const mem = { userId: memId, permissions: new Set<string>() };
     const taskRepo = app!.get<TaskRepository>(TASK_REPOSITORY);
 
@@ -1396,7 +1415,10 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     );
     await commandBus.execute(new AddProjectMemberCommand(admin, p.id, memId));
     const t = await commandBus.execute(
-      new CreateTaskCommand(mem, p.id, { title: 'Resubmitted Task', assigneeId: memId }),
+      new CreateTaskCommand(mem, p.id, {
+        title: 'Resubmitted Task',
+        assigneeId: memId,
+      }),
     );
     await commandBus.execute(
       new ChangeTaskStatusCommand(mem, t.id, 'in_progress'),
@@ -1503,8 +1525,8 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       approval: null,
     });
     expect(
-      await connection.db!
-        .collection(OUTBOX_COLLECTION)
+      await connection
+        .db!.collection(OUTBOX_COLLECTION)
         .countDocuments({ routingKey: 'task.completed' }),
     ).toBe(0);
   }, 30_000);

@@ -1,6 +1,6 @@
-import type { Project } from '../../domain/project/project';
+import { Task } from '../../domain/task/task';
+import { Project } from '../../domain/project/project';
 import type { Actor } from '../../domain/project/project-access';
-import type { Task } from '../../domain/task/task';
 import { ApplicationError } from '../errors/application-error';
 import {
   SENIOR_MANAGER_PERMISSION,
@@ -78,7 +78,12 @@ const actor = (userId: string, ...permissions: string[]): Actor => ({
   userId,
   permissions: new Set(permissions),
 });
-const clone = <T>(value: T): T => structuredClone(value);
+const clone = <T>(value: T): T =>
+  value instanceof Project
+    ? (Project.reconstitute(value.toSnapshot()) as T)
+    : value instanceof Task
+      ? (Task.reconstitute(value.toSnapshot()) as T)
+      : structuredClone(value);
 function setup() {
   const projects = new Map<string, Project>();
   const tasks = new Map<string, Task>();
@@ -86,7 +91,10 @@ function setup() {
   const taskViewsMap = new Map<string, TaskListViewRecord>();
   const listViewProjector: ListViewProjector = {
     onProjectCreated: async (project) => {
-      projectViewsMap.set(project.id, buildProjectListViewRecord(project, null));
+      projectViewsMap.set(
+        project.id,
+        buildProjectListViewRecord(project, null),
+      );
     },
     onProjectUpdated: async (project, previousName) => {
       const existing = projectViewsMap.get(project.id);
@@ -300,21 +308,21 @@ function setup() {
       const p = projects.get(projectId);
       return Boolean(
         p &&
-          !p.deletedAt &&
-          p.status === 'active' &&
-          p.managerId === expectedManagerId,
+        !p.deletedAt &&
+        p.status === 'active' &&
+        p.managerId === expectedManagerId,
       );
     },
     lockActiveForTask: async (projectId, expectation) => {
       const p = projects.get(projectId);
       return Boolean(
         p &&
-          !p.deletedAt &&
-          p.status === 'active' &&
-          p.version === expectation.expectedVersion &&
-          (!expectation.assigneeId ||
-            p.managerId === expectation.assigneeId ||
-            p.members.some((m) => m.userId === expectation.assigneeId)),
+        !p.deletedAt &&
+        p.status === 'active' &&
+        p.version === expectation.expectedVersion &&
+        (!expectation.assigneeId ||
+          p.managerId === expectation.assigneeId ||
+          p.members.some((m) => m.userId === expectation.assigneeId)),
       );
     },
   };
@@ -408,7 +416,11 @@ function setup() {
         projectRepo,
         clock,
         { run: (fn) => fn() },
-        { publish: (data) => { managerChangedEvents.push(data); } },
+        {
+          publish: (data) => {
+            managerChangedEvents.push(data);
+          },
+        },
         listViewProjector,
       ),
       ListMembers: new ListMembersHandler(projectRepo),
@@ -416,7 +428,11 @@ function setup() {
         projectRepo,
         clock,
         { run: (fn) => fn() },
-        { publish: (data) => { projectMemberAddedEvents.push(data); } },
+        {
+          publish: (data) => {
+            projectMemberAddedEvents.push(data);
+          },
+        },
         listViewProjector,
       ),
       RemoveProjectMember: new RemoveProjectMemberHandler(
@@ -435,7 +451,11 @@ function setup() {
         clock,
         ids,
         { run: (fn) => fn() },
-        { publish: (data) => { taskAssignedEvents.push(data); } },
+        {
+          publish: (data) => {
+            taskAssignedEvents.push(data);
+          },
+        },
         listViewProjector,
       ),
       UpdateTask: new UpdateTaskHandler(
@@ -450,7 +470,11 @@ function setup() {
         taskRepo,
         clock,
         { run: (fn) => fn() },
-        { publish: (data) => { taskReviewEvents.push(data); } },
+        {
+          publish: (data) => {
+            taskReviewEvents.push(data);
+          },
+        },
         listViewProjector,
       ),
       AssignTask: new AssignTaskHandler(
@@ -458,7 +482,11 @@ function setup() {
         taskRepo,
         clock,
         { run: (fn) => fn() },
-        { publish: (data) => { taskAssignedEvents.push(data); } },
+        {
+          publish: (data) => {
+            taskAssignedEvents.push(data);
+          },
+        },
         listViewProjector,
       ),
       DeleteTask: new DeleteTaskHandler(
@@ -917,44 +945,50 @@ describe('resource use-case handlers', () => {
     const { handlers, taskViewsMap } = setup();
     const pm = actor('pm');
     const now = '2026-11-30T00:00:00.000Z';
-    taskViewsMap.set('t-visible', {
-      id: 't-visible',
-      projectId: 'p-105',
-      projectKey: 'P105',
-      projectName: 'Project 105',
-      key: 'P105-1',
-      number: 1,
-      title: 'Visible task',
-      status: 'todo',
-      priority: 'medium',
-      dueDate: null,
-      assigneeId: 'pm',
-      assigneeName: null,
-      participantIds: ['pm'],
-      approval: null,
-      updatedAt: now,
-      createdAt: now,
-      sourceVersion: 1,
-    });
-    taskViewsMap.set('t-removed-project', {
-      id: 't-removed-project',
-      projectId: 'p-old',
-      projectKey: 'OLD',
-      projectName: 'Removed Project',
-      key: 'OLD-1',
-      number: 2,
-      title: 'Historical task outside participantIds',
-      status: 'done',
-      priority: 'medium',
-      dueDate: null,
-      assigneeId: 'pm',
-      assigneeName: null,
-      participantIds: ['other-pm'],
-      approval: null,
-      updatedAt: now,
-      createdAt: now,
-      sourceVersion: 1,
-    });
+    taskViewsMap.set(
+      't-visible',
+      Task.reconstitute({
+        id: 't-visible',
+        projectId: 'p-105',
+        projectKey: 'P105',
+        projectName: 'Project 105',
+        key: 'P105-1',
+        number: 1,
+        title: 'Visible task',
+        status: 'todo',
+        priority: 'medium',
+        dueDate: null,
+        assigneeId: 'pm',
+        assigneeName: null,
+        participantIds: ['pm'],
+        approval: null,
+        updatedAt: now,
+        createdAt: now,
+        sourceVersion: 1,
+      }),
+    );
+    taskViewsMap.set(
+      't-removed-project',
+      Task.reconstitute({
+        id: 't-removed-project',
+        projectId: 'p-old',
+        projectKey: 'OLD',
+        projectName: 'Removed Project',
+        key: 'OLD-1',
+        number: 2,
+        title: 'Historical task outside participantIds',
+        status: 'done',
+        priority: 'medium',
+        dueDate: null,
+        assigneeId: 'pm',
+        assigneeName: null,
+        participantIds: ['other-pm'],
+        approval: null,
+        updatedAt: now,
+        createdAt: now,
+        sourceVersion: 1,
+      }),
+    );
     const res = await handlers.ListMyTasks.execute({ actor: pm, filter: {} });
     expect(res.items).toHaveLength(1);
     expect(res.items[0].id).toBe('t-visible');
@@ -1225,7 +1259,12 @@ describe('resource use-case handlers', () => {
         return seniorIds.has(userId);
       },
     };
-    const { handlers, projects, managerChangedEvents, projectMemberAddedEvents } = setup();
+    const {
+      handlers,
+      projects,
+      managerChangedEvents,
+      projectMemberAddedEvents,
+    } = setup();
     const createProject = new CreateProjectHandler(
       handlers.CreateProject['projects'],
       handlers.CreateProject['clock'],
@@ -1251,7 +1290,12 @@ describe('resource use-case handlers', () => {
       authz,
     );
 
-    const smActor = actor('sm-target', 'projects:create', 'projects:manage-all', SENIOR_MANAGER_PERMISSION);
+    const smActor = actor(
+      'sm-target',
+      'projects:create',
+      'projects:manage-all',
+      SENIOR_MANAGER_PERMISSION,
+    );
 
     // 1. Target is SM -> CreateProject fails before any write
     await expect(
@@ -1277,10 +1321,14 @@ describe('resource use-case handlers', () => {
 
     // 3. Target is SM -> AddProjectMember & SetProjectManager reject with SENIOR_MANAGER_NOT_ALLOWED, zero writes/events
     await expect(
-      addMember.execute(new AddProjectMemberCommand(smActor, created.id, 'sm-target')),
+      addMember.execute(
+        new AddProjectMemberCommand(smActor, created.id, 'sm-target'),
+      ),
     ).rejects.toMatchObject({ code: 'SENIOR_MANAGER_NOT_ALLOWED' });
     await expect(
-      setManager.execute(new SetProjectManagerCommand(smActor, created.id, 'sm-target')),
+      setManager.execute(
+        new SetProjectManagerCommand(smActor, created.id, 'sm-target'),
+      ),
     ).rejects.toMatchObject({ code: 'SENIOR_MANAGER_NOT_ALLOWED' });
     expect(projects.get(created.id)!.version).toBe(1);
     expect(projects.get(created.id)!.members).toEqual([]);
@@ -1289,14 +1337,21 @@ describe('resource use-case handlers', () => {
 
     // 4. SM acting user adds non-SM member and changes PM to non-SM -> succeeds
     await expect(
-      addMember.execute(new AddProjectMemberCommand(smActor, created.id, 'mem-1')),
+      addMember.execute(
+        new AddProjectMemberCommand(smActor, created.id, 'mem-1'),
+      ),
     ).resolves.toMatchObject({ userId: 'mem-1' });
     await expect(
-      setManager.execute(new SetProjectManagerCommand(smActor, created.id, 'pm-2')),
+      setManager.execute(
+        new SetProjectManagerCommand(smActor, created.id, 'pm-2'),
+      ),
     ).resolves.toMatchObject({ managerId: 'pm-2' });
 
     // 5. Authorization RPC failure -> 503 DEPENDENCY_UNAVAILABLE and zero writes
-    rpcError = new ApplicationError('DEPENDENCY_UNAVAILABLE', 'Authorization down');
+    rpcError = new ApplicationError(
+      'DEPENDENCY_UNAVAILABLE',
+      'Authorization down',
+    );
     const versionBeforeOutage = projects.get(created.id)!.version;
     await expect(
       createProject.execute(
@@ -1308,10 +1363,14 @@ describe('resource use-case handlers', () => {
       ),
     ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
     await expect(
-      addMember.execute(new AddProjectMemberCommand(smActor, created.id, 'mem-2')),
+      addMember.execute(
+        new AddProjectMemberCommand(smActor, created.id, 'mem-2'),
+      ),
     ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
     await expect(
-      setManager.execute(new SetProjectManagerCommand(smActor, created.id, 'pm-3')),
+      setManager.execute(
+        new SetProjectManagerCommand(smActor, created.id, 'pm-3'),
+      ),
     ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
     expect(projects.get(created.id)!.version).toBe(versionBeforeOutage);
     expect(projects.size).toBe(1);

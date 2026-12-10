@@ -1,3 +1,5 @@
+import { Task } from '../../../domain/task/task';
+import { Project } from '../../../domain/project/project';
 import 'reflect-metadata';
 import {
   CreateProjectHandler,
@@ -19,8 +21,6 @@ import type {
   ProjectRepository,
   TaskRepository,
 } from '../../../application/ports/resource.ports';
-import type { Project } from '../../../domain/project/project';
-import type { Task } from '../../../domain/task/task';
 import { ProjectCreateDto, ProjectPatchDto } from './project.dto';
 import { TaskCreateDto, TaskPatchDto } from './task.dto';
 import { parseGatewayInput as parse } from '@lib-infrastructure/gateway-rpc/worker';
@@ -31,7 +31,7 @@ const now = '2026-11-30T00:00:00.000Z';
 const clock = { now: () => now };
 const ids = { next: () => 'new-id' };
 function setup() {
-  const project: Project = {
+  const project: Project = Project.reconstitute({
     id: 'project',
     key: 'PM',
     name: 'Old project',
@@ -48,8 +48,8 @@ function setup() {
     updatedAt: now,
     version: 1,
     deletedAt: null,
-  };
-  const task: Task = {
+  });
+  const task: Task = Task.reconstitute({
     id: 'task',
     projectId: project.id,
     number: 1,
@@ -67,9 +67,9 @@ function setup() {
     updatedAt: now,
     version: 1,
     deletedAt: null,
-  };
+  });
   const projects: ProjectRepository = {
-    find: jest.fn(async () => structuredClone(project)),
+    find: jest.fn(async () => Project.reconstitute(structuredClone(project))),
     findByIdempotency: jest.fn(),
     create: jest.fn(),
     save: jest.fn(async () => true),
@@ -78,7 +78,7 @@ function setup() {
     lockActiveForTask: jest.fn(async () => true),
   };
   const tasks: TaskRepository = {
-    find: jest.fn(async () => structuredClone(task)),
+    find: jest.fn(async () => Task.reconstitute(structuredClone(task))),
     findByIdempotency: jest.fn(),
     create: jest.fn(),
     save: jest.fn(async () => true),
@@ -95,9 +95,7 @@ describe('real DTOs passed to resource handlers', () => {
     const input = parse(TaskPatchDto, { title: 'New title' });
     const result = await new UpdateTaskHandler(projects, tasks, clock, {
       run: (fn) => fn(),
-    }).execute(
-      new UpdateTaskCommand(actor, task.id, input),
-    );
+    }).execute(new UpdateTaskCommand(actor, task.id, input));
     const expected = {
       description: task.description,
       dueDate: task.dueDate,
@@ -118,9 +116,7 @@ describe('real DTOs passed to resource handlers', () => {
     const input = parse(ProjectPatchDto, { name: 'New name' });
     const result = await new UpdateProjectHandler(projects, clock, {
       run: (fn) => fn(),
-    }).execute(
-      new UpdateProjectCommand(actor, project.id, input),
-    );
+    }).execute(new UpdateProjectCommand(actor, project.id, input));
     const expected = {
       description: project.description,
       startDate: project.startDate,

@@ -1,3 +1,5 @@
+import { Task } from '../src/domain/task/task';
+import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'mongoose';
@@ -6,8 +8,6 @@ import { ChangeTaskStatusHandler } from '../src/application/commands/task-comman
 import { ChangeTaskStatusCommand } from '../src/application/commands/task.commands';
 import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
-import type { Project } from '../src/domain/project/project';
-import type { Task } from '../src/domain/task/task';
 
 it('rolls back the task save with the real UnitOfWork when publication fails', async () => {
   const connection = await createConnection(process.env.W1_MONGO_URI!, {
@@ -23,37 +23,41 @@ it('rolls back the task save with the real UnitOfWork when publication fails', a
     const actor = { userId: randomUUID(), permissions: new Set<string>() };
     const projectId = randomUUID(),
       taskId = randomUUID();
-    await projects.create({
-      id: projectId,
-      key: 'TX',
-      name: 'Transaction',
-      status: 'active',
-      managerId: actor.userId,
-      managerAssignedBy: actor.userId,
-      managerAssignedAt: now,
-      members: [],
-      createdBy: actor.userId,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    } as Project);
-    await tasks.create({
-      id: taskId,
-      projectId,
-      number: 1,
-      title: 'Rollback',
-      status: 'in_progress',
-      priority: 'medium',
-      assigneeId: actor.userId,
-      reporterId: actor.userId,
-      labels: [],
-      createdBy: actor.userId,
-      createdAt: now,
-      updatedAt: now,
-      version: 1,
-      deletedAt: null,
-    } as Task);
+    await projects.create(
+      Project.reconstitute({
+        id: projectId,
+        key: 'TX',
+        name: 'Transaction',
+        status: 'active',
+        managerId: actor.userId,
+        managerAssignedBy: actor.userId,
+        managerAssignedAt: now,
+        members: [],
+        createdBy: actor.userId,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+        deletedAt: null,
+      }) as Project,
+    );
+    await tasks.create(
+      Task.reconstitute({
+        id: taskId,
+        projectId,
+        number: 1,
+        title: 'Rollback',
+        status: 'in_progress',
+        priority: 'medium',
+        assigneeId: actor.userId,
+        reporterId: actor.userId,
+        labels: [],
+        createdBy: actor.userId,
+        createdAt: now,
+        updatedAt: now,
+        version: 1,
+        deletedAt: null,
+      }) as Task,
+    );
     const publish = jest.fn(async () => {
       expect(uow.inTransaction()).toBe(true);
       expect(await tasks.find(taskId)).toMatchObject({
