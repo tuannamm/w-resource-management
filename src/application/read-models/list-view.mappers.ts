@@ -1,3 +1,4 @@
+import { decisionView } from '../resource-view';
 import type { Project } from '../../domain/project/project';
 import type { Actor } from '../../domain/project/project-access';
 import type { Task } from '../../domain/task/task';
@@ -55,6 +56,12 @@ export function buildProjectListViewRecord(
     name: project.name,
     key: project.key,
     status: project.status,
+    reviewRound: project.reviewRound,
+    submittedAt: project.submittedAt ?? null,
+    submittedBy: project.submittedBy ?? null,
+    decision: project.decision ?? null,
+    statusBeforeArchive: project.statusBeforeArchive ?? null,
+    currentApprovalRequestId: project.currentApprovalRequestId ?? null,
     managerId: project.managerId,
     managerName,
     memberCount: participantIds.length,
@@ -112,6 +119,12 @@ export function toProjectListItem(
   return {
     ...rest,
     taskCounts: { ...record.taskCounts },
+    reviewRound: record.reviewRound ?? 0,
+    submittedAt: record.submittedAt ?? null,
+    submittedBy: record.submittedBy ?? null,
+    decision: decisionView(record.decision ?? null),
+    statusBeforeArchive: record.statusBeforeArchive ?? null,
+    currentApprovalRequestId: record.currentApprovalRequestId ?? null,
     myRole:
       actor.userId === record.managerId
         ? 'manager'

@@ -43,10 +43,7 @@ import { TimeTrackingController } from './presentation/tcp/time-tracking/time-tr
     {
       provide: TimeTrackingRepository,
       inject: [getDatabaseConnectionToken(), UnitOfWork],
-      useFactory: async (
-        connection: DatabaseConnection,
-        uow: UnitOfWork,
-      ) => {
+      useFactory: async (connection: DatabaseConnection, uow: UnitOfWork) => {
         const repository = new MongooseTimeTrackingRepository(connection, uow);
         await repository.ensureIndexes();
         return repository;
@@ -55,10 +52,7 @@ import { TimeTrackingController } from './presentation/tcp/time-tracking/time-tr
     {
       provide: BudgetRepository,
       inject: [getDatabaseConnectionToken(), UnitOfWork],
-      useFactory: async (
-        connection: DatabaseConnection,
-        uow: UnitOfWork,
-      ) => {
+      useFactory: async (connection: DatabaseConnection, uow: UnitOfWork) => {
         const repository = new MongooseBudgetRepository(connection, uow);
         await repository.ensureIndexes();
         return repository;
@@ -127,6 +121,10 @@ import { TimeTrackingController } from './presentation/tcp/time-tracking/time-tr
     },
   ],
   exports: [
+    ProjectFactsPort,
+    IdGenerator,
+    ApprovalRequestStatusPort,
+    ReservationCleanupJob,
     TimeTrackingRepository,
     BudgetRepository,
     Clock,

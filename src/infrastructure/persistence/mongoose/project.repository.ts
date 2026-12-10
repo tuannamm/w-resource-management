@@ -68,8 +68,14 @@ export class MongoProjectRepository implements ProjectRepository {
       {
         _id: project.id as never,
         version: expectedVersion,
+        status: project.persistedStatus,
         deletedAt: null,
         approvalRevision: project.approvalRevision ?? { $exists: false },
+        taskLockSeq: project.lockSnapshot.taskLockSeq ?? { $exists: false },
+        managerLockSeq: project.lockSnapshot.managerLockSeq ?? {
+          $exists: false,
+        },
+        writeLockSeq: project.lockSnapshot.writeLockSeq ?? { $exists: false },
       },
       [
         {
@@ -79,6 +85,9 @@ export class MongoProjectRepository implements ProjectRepository {
               {
                 consumedMinutes: '$consumedMinutes',
                 reservedMinutes: '$reservedMinutes',
+                taskLockSeq: '$taskLockSeq',
+                managerLockSeq: '$managerLockSeq',
+                writeLockSeq: '$writeLockSeq',
               },
             ],
           },

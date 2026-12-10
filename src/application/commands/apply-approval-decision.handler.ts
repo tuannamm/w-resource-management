@@ -25,6 +25,7 @@ import {
   roundEntries,
   sheetMinutes,
 } from '../time-tracking/review-command.handlers';
+import type { ProjectSettlementHandler } from '../project-review/project-settlement.handler';
 
 export type ApprovalDecisionKind = 'approved' | 'rejected';
 
@@ -61,11 +62,16 @@ export class ApplyApprovalDecisionHandler {
     private readonly taskViews?: Pick<TaskListViewReader, 'findById'>,
     private readonly budget?: BudgetRepository,
     private readonly logger: SafeWarningLogger = noopWarningLogger,
+    private readonly projectDecisions?: ProjectSettlementHandler,
   ) {}
 
   async execute(
     input: ApprovalDecisionInput,
   ): Promise<ApprovalDecisionOutcome> {
+    if (input.subject.type === 'project')
+      return this.projectDecisions
+        ? this.projectDecisions.decide(input)
+        : 'ignored';
     if (input.subject.type === 'timesheet') {
       return this.applyTimesheetDecision(input);
     }
@@ -101,7 +107,7 @@ export class ApplyApprovalDecisionHandler {
       }
     }
     const next = sheet.decide(input, reviewedAt, this.timeTrackingClock.now());
-    await this.timeTracking.saveSheet(next, sheet.version);
+    await this.timeTracking.saveDecidedSheet(next, sheet.version);
     return 'applied';
   }
 

@@ -1644,7 +1644,21 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
         const uowUp = new UnitOfWork(seedConn);
         const tsRepoUp = new MongooseTimeTrackingRepository(seedConn, uowUp);
         const nowUp = new Date();
-        await tsRepoUp.saveSheet(
+        const saveSheetForExistingProject = async (
+          sheet: Timesheet,
+          version: number,
+        ) => {
+          await seedDb
+            .collection<any>('projects')
+            .insertOne({
+              _id: sheet.projectId,
+              key: sheet.projectId,
+              status: 'active',
+              deletedAt: null,
+            });
+          await uowUp.run(() => tsRepoUp.saveSheet(sheet, version));
+        };
+        await saveSheetForExistingProject(
           Timesheet.reconstitute({
             id: randomUUID(),
             projectId: randomUUID(),
@@ -1656,7 +1670,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
           }),
           0,
         );
-        await tsRepoUp.saveSheet(
+        await saveSheetForExistingProject(
           Timesheet.reconstitute({
             id: randomUUID(),
             projectId: randomUUID(),

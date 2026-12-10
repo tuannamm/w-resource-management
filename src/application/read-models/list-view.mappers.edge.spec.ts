@@ -98,6 +98,8 @@ describe('list-view mappers (edge cases)', () => {
     const item = toProjectListItem(projectRecord, { userId: 'mem-1' });
     expect(Object.keys(item).sort()).toEqual([
       'createdAt',
+      'currentApprovalRequestId',
+      'decision',
       'id',
       'key',
       'lastActivityAt',
@@ -106,7 +108,11 @@ describe('list-view mappers (edge cases)', () => {
       'memberCount',
       'myRole',
       'name',
+      'reviewRound',
       'status',
+      'statusBeforeArchive',
+      'submittedAt',
+      'submittedBy',
       'taskCounts',
     ]);
     expect(item).not.toHaveProperty('participantIds');

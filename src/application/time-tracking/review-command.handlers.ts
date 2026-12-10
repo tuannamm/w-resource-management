@@ -1,3 +1,4 @@
+import { requireActive } from '../../domain/project/project';
 import {
   addDays,
   budgetImpact,
@@ -91,6 +92,7 @@ export abstract class ReviewEditHandler {
     const sheet = await requireTimesheet(this.repository, timesheetId);
     const project = await this.facts.project(sheet.projectId);
     if (!project) fail('PROJECT_NOT_FOUND');
+    requireActive(project);
     sheet.requireReviewer(actor, project);
     if (!(await this.repository.lockSheetForEdit(sheet.id)))
       fail(

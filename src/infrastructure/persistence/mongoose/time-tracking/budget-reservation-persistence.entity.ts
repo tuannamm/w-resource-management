@@ -16,6 +16,10 @@ export class BudgetReservationPersistenceEntity {
 
   @Field({ type: String, required: true })
   timesheetId!: string;
+  @Field({ type: String })
+  subjectType!: string;
+  @Field({ type: Number })
+  reviewRound!: number;
 
   @Field({ type: Number, required: true })
   minutes!: number;

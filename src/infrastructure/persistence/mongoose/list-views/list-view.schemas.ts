@@ -38,6 +38,7 @@ export function toProjectListViewDocument(
   return {
     _id: id,
     ...rest,
+    submittedAt: record.submittedAt ? toDateValue(record.submittedAt) : null,
     lastActivityAt: toDateValue(lastActivityAt),
     createdAt: toDateValue(createdAt),
     managerNameVersion: extra?.managerNameVersion ?? 0,
@@ -52,6 +53,16 @@ export function fromProjectListViewDocument(
     name: document.name,
     key: document.key,
     status: document.status,
+    reviewRound: document.reviewRound ?? 0,
+    submittedAt: document.submittedAt
+      ? toIsoString(document.submittedAt)
+      : null,
+    submittedBy: document.submittedBy ?? null,
+    decision: document.decision
+      ? { ...document.decision, at: toIsoString(document.decision.at) }
+      : null,
+    statusBeforeArchive: document.statusBeforeArchive ?? null,
+    currentApprovalRequestId: document.currentApprovalRequestId ?? null,
     managerId: document.managerId,
     managerName: document.managerName ?? null,
     memberCount: document.memberCount,

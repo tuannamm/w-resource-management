@@ -2,9 +2,18 @@ import type { Project } from '../domain/project/project';
 import type { Actor } from '../domain/project/project-access';
 import type { Task } from '../domain/task/task';
 import { projectParticipantIds } from './read-models/list-view.mappers';
+/** Clients always see reasonCode; null means a person made the decision. */
+export function decisionView(decision: Project['decision'] | null) {
+  return decision
+    ? { ...decision, reasonCode: decision.reasonCode ?? null }
+    : null;
+}
+
 export function projectView(project: Project, actor: Actor) {
   const {
     approvalRevision: _approvalRevision,
+    reservationRequestId: _reservationRequestId,
+    decidedRequestIds: _decidedRequestIds,
     idempotencyKey: _key,
     members,
     deletedAt: _deleted,
@@ -14,6 +23,12 @@ export function projectView(project: Project, actor: Actor) {
   } = project;
   return {
     ...rest,
+    reviewRound: project.reviewRound,
+    submittedAt: project.submittedAt ?? null,
+    submittedBy: project.submittedBy ?? null,
+    decision: decisionView(project.decision),
+    statusBeforeArchive: project.statusBeforeArchive ?? null,
+    currentApprovalRequestId: project.currentApprovalRequestId ?? null,
     budgetMinutes: project.budgetMinutes ?? null,
     consumedMinutes: project.consumedMinutes ?? 0,
     reservedMinutes: project.reservedMinutes ?? 0,

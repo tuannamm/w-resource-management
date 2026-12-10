@@ -58,8 +58,9 @@ export class NestDeleteTimeEntryHandler
     @Inject(Clock) clock: Clock,
     @Inject(IdGenerator) ids: IdGenerator,
     uow: UnitOfWork,
+    @Inject(ProjectFactsPort) facts: ProjectFactsPort,
   ) {
-    super(repository, clock, ids, uow);
+    super(repository, clock, ids, uow, facts);
   }
 }
 @CommandHandler(Commands.SubmitTimesheetCommand)
@@ -97,7 +98,9 @@ export class NestSubmitTimesheetHandler
   }
 }
 @CommandHandler(Commands.ReviewAddEntryCommand)
-export class NestReviewAddEntryHandler extends ReviewHandlers.ReviewAddEntryHandler {
+export class NestReviewAddEntryHandler
+  extends ReviewHandlers.ReviewAddEntryHandler
+{
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(BudgetRepository) budget: BudgetRepository,
@@ -110,7 +113,9 @@ export class NestReviewAddEntryHandler extends ReviewHandlers.ReviewAddEntryHand
   }
 }
 @CommandHandler(Commands.ReviewUpdateEntryCommand)
-export class NestReviewUpdateEntryHandler extends ReviewHandlers.ReviewUpdateEntryHandler {
+export class NestReviewUpdateEntryHandler
+  extends ReviewHandlers.ReviewUpdateEntryHandler
+{
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(BudgetRepository) budget: BudgetRepository,
@@ -122,7 +127,9 @@ export class NestReviewUpdateEntryHandler extends ReviewHandlers.ReviewUpdateEnt
   }
 }
 @CommandHandler(Commands.ReviewDeleteEntryCommand)
-export class NestReviewDeleteEntryHandler extends ReviewHandlers.ReviewDeleteEntryHandler {
+export class NestReviewDeleteEntryHandler
+  extends ReviewHandlers.ReviewDeleteEntryHandler
+{
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(BudgetRepository) budget: BudgetRepository,
@@ -134,7 +141,9 @@ export class NestReviewDeleteEntryHandler extends ReviewHandlers.ReviewDeleteEnt
   }
 }
 @CommandHandler(Commands.ReserveBudgetCommand)
-export class NestReserveBudgetHandler extends BudgetHandlers.ReserveBudgetHandler {
+export class NestReserveBudgetHandler
+  extends BudgetHandlers.ReserveBudgetHandler
+{
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(BudgetRepository) budget: BudgetRepository,
@@ -174,7 +183,9 @@ export class NestListProjectTimeEntriesHandler
   }
 }
 @QueryHandler(Queries.GetProjectWeekQuery)
-export class NestGetProjectWeekHandler extends QueryHandlers.GetProjectWeekHandler {
+export class NestGetProjectWeekHandler
+  extends QueryHandlers.GetProjectWeekHandler
+{
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(ProjectFactsPort) facts: ProjectFactsPort,
@@ -192,7 +203,9 @@ export class NestGetTimesheetHandler extends QueryHandlers.GetTimesheetHandler {
   }
 }
 @QueryHandler(Queries.GetBudgetImpactQuery)
-export class NestGetBudgetImpactHandler extends QueryHandlers.GetBudgetImpactHandler {
+export class NestGetBudgetImpactHandler
+  extends QueryHandlers.GetBudgetImpactHandler
+{
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(BudgetRepository) budget: BudgetRepository,
@@ -202,7 +215,9 @@ export class NestGetBudgetImpactHandler extends QueryHandlers.GetBudgetImpactHan
   }
 }
 @QueryHandler(Queries.ListProjectTimesheetsQuery)
-export class NestListProjectTimesheetsHandler extends QueryHandlers.ListProjectTimesheetsHandler {
+export class NestListProjectTimesheetsHandler
+  extends QueryHandlers.ListProjectTimesheetsHandler
+{
   constructor(
     @Inject(TimeTrackingRepository) repository: TimeTrackingRepository,
     @Inject(ProjectFactsPort) facts: ProjectFactsPort,

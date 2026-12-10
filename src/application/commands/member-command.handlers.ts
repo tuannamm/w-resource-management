@@ -1,5 +1,6 @@
 import {
   addMember,
+  projectNotActive,
   requireActive,
   requireReassignee,
 } from '../../domain/project/project';
@@ -104,6 +105,13 @@ export class RemoveProjectMemberHandler {
         return fail('MEMBER_NOT_FOUND', 'Member not found');
       if (reassignTo !== undefined)
         requireReassignee(project, reassignTo, userId);
+      if (
+        !isMember &&
+        !(await this.projects.lockActiveForTask(project.id, {
+          expectedVersion: project.version,
+        }))
+      )
+        throw projectNotActive((await this.projects.find(id))?.status);
       if (count && !reassignTo)
         return fail('MEMBER_HAS_TASKS', 'Member has open tasks', {
           openTaskCount: count,

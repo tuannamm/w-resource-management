@@ -14,6 +14,12 @@ export interface ProjectListViewRecord {
   name: string;
   key: string;
   status: Project['status'];
+  reviewRound?: number;
+  submittedAt?: string | null;
+  submittedBy?: string | null;
+  decision?: Project['decision'] | null;
+  statusBeforeArchive?: Project['statusBeforeArchive'] | null;
+  currentApprovalRequestId?: string | null;
   managerId: string;
   managerName: string | null;
   memberCount: number;
@@ -33,6 +39,16 @@ export interface ProjectListItem {
   name: string;
   key: string;
   status: Project['status'];
+  reviewRound: number;
+  submittedAt: string | null;
+  submittedBy: string | null;
+  decision:
+    | (Omit<NonNullable<Project['decision']>, 'reasonCode'> & {
+        reasonCode: NonNullable<Project['decision']>['reasonCode'] | null;
+      })
+    | null;
+  statusBeforeArchive: Project['statusBeforeArchive'] | null;
+  currentApprovalRequestId: string | null;
   managerId: string;
   managerName: string | null;
   memberCount: number;

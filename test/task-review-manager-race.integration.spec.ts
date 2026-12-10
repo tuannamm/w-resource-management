@@ -254,7 +254,7 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     expect(
       await projects.save(
         Project.reconstitute({
-          ...freshProject,
+          ...freshProject.toSnapshot(),
           name: 'Fresh edit',
           version: 2,
         }),

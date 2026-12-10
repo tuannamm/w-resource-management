@@ -3,7 +3,7 @@ import { ProjectFactsPort } from '../../../../application/time-tracking/ports';
 interface ProjectRow {
   _id: string;
   name: string;
-  status: 'active' | 'archived';
+  status: 'active' | 'submitted' | 'completed' | 'archived';
   budgetMinutes?: number | null;
   managerId: string;
   members: { userId: string }[];

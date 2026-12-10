@@ -85,7 +85,13 @@ export abstract class TimeTrackingRepository {
   ): Promise<Timesheet | null>;
   abstract sheet(id: string): Promise<Timesheet | null>;
   abstract sheets(filter: SheetFilter): Promise<Page<Timesheet>>;
+  /** Member and reviewer write path: refused unless the project is active. */
   abstract saveSheet(sheet: Timesheet, expectedVersion: number): Promise<void>;
+  /** Records an approval decision, which must apply whatever the project status. */
+  abstract saveDecidedSheet(
+    sheet: Timesheet,
+    expectedVersion: number,
+  ): Promise<void>;
   /**
    * Records `currentApprovalRequestId` on a `submitted` sheet when an
    * `approval_request.created` event for that round is consumed.

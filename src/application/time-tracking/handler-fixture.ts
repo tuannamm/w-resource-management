@@ -65,7 +65,7 @@ export function makeHandlers(
   return {
     create: new CreateTimeEntryHandler(repository, facts, clock, ids, uow),
     update: new UpdateTimeEntryHandler(repository, facts, clock, ids, uow),
-    delete: new DeleteTimeEntryHandler(repository, clock, ids, uow),
+    delete: new DeleteTimeEntryHandler(repository, clock, ids, uow, facts),
     submit: new SubmitTimesheetHandler(
       repository,
       facts,

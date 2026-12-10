@@ -43,6 +43,11 @@ import type {
   TaskRepository,
 } from '../src/application/ports/resource.ports';
 import { TimeTrackingRepository } from '../src/application/time-tracking/ports';
+import {
+  ProjectSubmissionHandler,
+  ProjectReviewEntryHandler,
+} from '../src/application/project-review/project-review.handlers';
+import { ProjectSettlementHandler } from '../src/application/project-review/project-settlement.handler';
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -270,6 +275,220 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       createdAt: new Date(),
       updatedAt: new Date(),
     });
+
+  it('project submit, review edits and decisions use transactional outbox and inbox dedupe', async () => {
+    const pm = { userId: randomUUID(), permissions: new Set<string>() };
+    const sm = {
+      userId: randomUUID(),
+      permissions: new Set(['approvals:decide']),
+    };
+    const p = await commandBus.execute(
+      new CreateProjectCommand(pm, {
+        key: 'PSOUTBOX',
+        name: 'Project outbox',
+        managerId: pm.userId,
+        budgetHours: 10,
+      }),
+    );
+    const task = await commandBus.execute(
+      new CreateTaskCommand(pm, p.id, { title: 'Final task' }),
+    );
+    await connection
+      .db!.collection('tasks')
+      .updateOne({ _id: task.id as never }, { $set: { status: 'done' } });
+    const submissions = app!.get(ProjectSubmissionHandler);
+    const uow = app!.get(UnitOfWork);
+    const context = <T>(fn: () => Promise<T>) =>
+      RequestContext.run(
+        { requestId: randomUUID(), actor: { type: 'user', id: pm.userId } },
+        fn,
+      );
+    await expect(
+      context(() =>
+        uow.run(async () => {
+          await submissions.submit(pm, p.id);
+          throw new Error('rollback-project');
+        }),
+      ),
+    ).rejects.toThrow('rollback-project');
+    expect((await projects.find(p.id))?.status).toBe('active');
+    expect(
+      await outbox.countDocuments({ routingKey: 'project.submitted' }),
+    ).toBe(0);
+    expect(
+      await outbox.countDocuments({
+        'envelope.pattern': 'approval.create_request',
+        'envelope.data.subject.type': 'project',
+      }),
+    ).toBe(0);
+    const submitted = await context(() => submissions.submit(pm, p.id));
+    const fact = await outbox.findOne({ routingKey: 'project.submitted' });
+    expect(fact?.envelope.data).toMatchObject({
+      projectId: p.id,
+      projectName: 'Project outbox',
+      managerId: pm.userId,
+      submittedBy: pm.userId,
+      reviewRound: 1,
+      actor: pm.userId,
+    });
+    expect(fact?.envelope.data).not.toHaveProperty('requestId');
+    expect(
+      await outbox.findOne({
+        'envelope.pattern': 'approval.create_request',
+        'envelope.data.subject.type': 'project',
+      }),
+    ).toMatchObject({
+      envelope: {
+        data: {
+          subject: { type: 'project', id: p.id, label: 'Project outbox' },
+          approvers: [],
+        },
+      },
+    });
+    expect(
+      await connection
+        .db!.collection('project_list_view')
+        .findOne({ _id: p.id as never }),
+    ).toMatchObject({ status: 'submitted' });
+    const edits = app!.get(ProjectReviewEntryHandler);
+    await RequestContext.run(
+      { requestId: randomUUID(), actor: { type: 'user', id: sm.userId } },
+      () =>
+        edits.add(sm, p.id, 1, submitted.version, {
+          taskId: task.id,
+          workDate: '2026-11-30',
+          durationMinutes: 30,
+        }),
+    );
+    expect(
+      await outbox.findOne({ routingKey: 'project.review_entry_changed' }),
+    ).toMatchObject({
+      envelope: {
+        data: { operation: 'added', actor: sm.userId },
+        activity: { scope: { projectId: p.id } },
+      },
+    });
+    const requestId = randomUUID();
+    expect(
+      await app!.get(ProjectSettlementHandler).reserve(requestId, p.id),
+    ).toEqual({ allowed: true });
+    const envelope = {
+      id: randomUUID(),
+      type: 'approval_request',
+      action: 'approved',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: new Date().toISOString(),
+      correlationId: randomUUID(),
+      actor: { type: 'user' as const, id: sm.userId },
+      data: {
+        requestId,
+        subject: { type: 'project', id: p.id },
+        decidedBy: sm.userId,
+      },
+    };
+    await publishDecisionEvent('approved', envelope);
+    await until(
+      async () => (await projects.find(p.id))?.status === 'completed',
+    );
+    expect(
+      await outbox.findOne({ routingKey: 'project.review_approved' }),
+    ).toMatchObject({
+      envelope: {
+        data: {
+          projectId: p.id,
+          reviewRound: 1,
+          managerId: pm.userId,
+          submittedBy: pm.userId,
+          requestId,
+          decidedBy: sm.userId,
+          settledMinutes: 30,
+        },
+      },
+    });
+    await publishDecisionEvent('approved', envelope);
+    await until(() =>
+      inbox.findOne({ _id: `w-resource-management:${envelope.id}` as any }),
+    );
+    expect(
+      await outbox.countDocuments({ routingKey: 'project.review_approved' }),
+    ).toBe(1);
+    expect(
+      await connection
+        .db!.collection('project_list_view')
+        .findOne({ _id: p.id as never }),
+    ).toMatchObject({
+      status: 'completed',
+      consumedMinutes: 30,
+      reservedMinutes: 0,
+    });
+  });
+
+  it('refuses an auto-approved project decision from the approval service and notifies as the system', async () => {
+    const pm = { userId: randomUUID(), permissions: new Set<string>() };
+    const p = await commandBus.execute(
+      new CreateProjectCommand(pm, {
+        key: 'PSSELF',
+        name: 'Self approval',
+        managerId: pm.userId,
+      }),
+    );
+    const task = await commandBus.execute(
+      new CreateTaskCommand(pm, p.id, { title: 'Only task' }),
+    );
+    await connection
+      .db!.collection('tasks')
+      .updateOne({ _id: task.id as never }, { $set: { status: 'done' } });
+    await RequestContext.run(
+      { requestId: randomUUID(), actor: { type: 'user', id: pm.userId } },
+      () => app!.get(ProjectSubmissionHandler).submit(pm, p.id),
+    );
+    const requestId = randomUUID();
+    await publishDecisionEvent('approved', {
+      id: randomUUID(),
+      type: 'approval_request',
+      action: 'approved',
+      version: 1,
+      source: 'w-manage-approval',
+      occurredAt: new Date().toISOString(),
+      correlationId: randomUUID(),
+      actor: { type: 'user' as const, id: pm.userId },
+      data: {
+        requestId,
+        subject: { type: 'project', id: p.id },
+        requestedBy: { type: 'user', id: pm.userId },
+        decidedBy: pm.userId,
+        auto: true,
+      },
+    });
+    await until(
+      async () =>
+        (await projects.find(p.id))?.decision?.reasonCode ===
+        'SELF_APPROVAL_NOT_ALLOWED',
+    );
+    expect((await projects.find(p.id))?.status).toBe('active');
+    expect(
+      await outbox.findOne({
+        routingKey: 'project.review_rejected',
+        'envelope.data.projectId': p.id,
+      }),
+    ).toMatchObject({
+      envelope: {
+        actor: { type: 'system', id: 'system:project-review' },
+        data: {
+          managerId: pm.userId,
+          requestId,
+          reasonCode: 'SELF_APPROVAL_NOT_ALLOWED',
+        },
+      },
+    });
+    expect(
+      await outbox.countDocuments({
+        routingKey: 'project.review_approved',
+        'envelope.data.projectId': p.id,
+      }),
+    ).toBe(0);
+  });
 
   it.each(['timesheet', 'manager'] as const)(
     'rolls back %s state, event and command together',

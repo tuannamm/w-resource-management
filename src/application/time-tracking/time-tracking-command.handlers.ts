@@ -1,3 +1,4 @@
+import { requireActive } from '../../domain/project/project';
 import {
   addDays,
   canSeeProject,
@@ -119,6 +120,10 @@ export class UpdateTimeEntryHandler {
   ) {}
   async execute({ actor, id, patch }: UpdateTimeEntryCommand) {
     return this.uow.run(async () => {
+      const candidate = await this.repository.entry(id);
+      if (!candidate) fail('TIME_ENTRY_NOT_FOUND');
+      const project = await this.facts.project(candidate.projectId);
+      if (project) requireActive(project);
       const old = await requireOwnedEntry(this.repository, actor, id);
       await requireWeekUnlocked(this.repository, old.projectId, old.weekStart);
       const merged = { ...old.toSnapshot(), ...patch };
@@ -156,9 +161,14 @@ export class DeleteTimeEntryHandler {
     private readonly clock: Clock,
     private readonly ids: IdGenerator,
     private readonly uow: TransactionRunner,
+    private readonly facts: ProjectFactsPort,
   ) {}
   async execute({ actor, id }: DeleteTimeEntryCommand) {
     await this.uow.run(async () => {
+      const candidate = await this.repository.entry(id);
+      if (!candidate) fail('TIME_ENTRY_NOT_FOUND');
+      const project = await this.facts.project(candidate.projectId);
+      if (project) requireActive(project);
       const entry = await requireOwnedEntry(this.repository, actor, id);
       await requireWeekUnlocked(
         this.repository,
@@ -201,7 +211,7 @@ export class SubmitTimesheetHandler {
         fail('PROJECT_NOT_FOUND');
       // BT-D3: only the project manager submits; nobody reviews their own project (BT-D9).
       if (actor.userId !== project.managerId) fail('NOT_PROJECT_MANAGER');
-      if (project.status !== 'active') fail('PROJECT_ARCHIVED');
+      requireActive(project);
       const stored = await this.repository.sheetForWeek(projectId, weekStart);
       requireUnlocked(stored?.status);
       transition(stored?.status ?? 'draft', 'submitted');

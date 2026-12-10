@@ -4,6 +4,12 @@ import { TaskAssignedEvent } from './task-assigned.event';
 import { TaskCompletedEvent } from './task-completed.event';
 import { TaskReviewRequestedEvent } from './task-review-requested.event';
 import { TimesheetSubmittedEvent } from './timesheet-submitted.event';
+import {
+  ProjectSubmittedEvent,
+  ProjectReviewApprovedEvent,
+  ProjectReviewRejectedEvent,
+  ProjectReviewEntryChangedEvent,
+} from './project-review.events';
 
 export {
   ProjectManagerChangedData,
@@ -26,6 +32,10 @@ export {
 } from './timesheet-submitted.event';
 
 export const RESOURCE_INTEGRATION_EVENTS = [
+  ProjectSubmittedEvent,
+  ProjectReviewApprovedEvent,
+  ProjectReviewRejectedEvent,
+  ProjectReviewEntryChangedEvent,
   TaskCompletedEvent,
   TimesheetSubmittedEvent,
   TaskReviewRequestedEvent,

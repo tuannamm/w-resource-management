@@ -1,3 +1,4 @@
+import { requireActive } from '../../domain/project/project';
 import {
   canSeeProject,
   fail,
@@ -66,7 +67,7 @@ export async function validateMemberEntry(
     if (!canSeeProject(actor, project)) fail('PROJECT_NOT_FOUND');
     fail('FORBIDDEN');
   }
-  if (project.status !== 'active') fail('PROJECT_ARCHIVED');
+  requireActive(project);
   await validateEntryFields(
     repository,
     facts,

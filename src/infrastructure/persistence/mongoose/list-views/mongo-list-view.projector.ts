@@ -49,7 +49,9 @@ function clampDecrementExpr(path: string) {
 export class MongoListViewProjector implements ListViewProjector {
   private readonly projectViews: Model<any>;
   private readonly taskViews: Model<any>;
-  private readonly projectsCollection: ReturnType<NonNullable<Connection['db']>['collection']> | null;
+  private readonly projectsCollection: ReturnType<
+    NonNullable<Connection['db']>['collection']
+  > | null;
 
   constructor(
     connection: Connection,
@@ -124,6 +126,14 @@ export class MongoListViewProjector implements ListViewProjector {
         {
           $set: {
             status: project.status,
+            reviewRound: project.reviewRound,
+            submittedAt: project.submittedAt
+              ? toDateValue(project.submittedAt)
+              : null,
+            submittedBy: project.submittedBy ?? null,
+            decision: { $literal: project.decision ?? null },
+            statusBeforeArchive: project.statusBeforeArchive ?? null,
+            currentApprovalRequestId: project.currentApprovalRequestId ?? null,
             sourceVersion: project.version,
             lastActivityAt: maxDateExpr('lastActivityAt', activityAt),
           },
@@ -512,7 +522,10 @@ export class MongoListViewProjector implements ListViewProjector {
   async onUserProfileUpdated(
     input: UserProfileUpdatedProjectionInput,
   ): Promise<void> {
-    if (!Number.isSafeInteger(input.profileVersion) || input.profileVersion < 1) {
+    if (
+      !Number.isSafeInteger(input.profileVersion) ||
+      input.profileVersion < 1
+    ) {
       return;
     }
     const label = resolveUserLabel(input.displayName, input.username);

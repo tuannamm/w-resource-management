@@ -194,6 +194,9 @@ export class FakeRepository extends TimeTrackingRepository {
     if ((old?.version ?? 0) !== expected) fail('CONCURRENT_UPDATE');
     this.sheetRows.set(sheet.id, sheet);
   }
+  async saveDecidedSheet(sheet: Timesheet, expected: number) {
+    await this.saveSheet(sheet, expected);
+  }
   async attachApprovalRequest(sheetId: string, requestId: string) {
     const row = this.sheetRows.get(sheetId);
     if (

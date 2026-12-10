@@ -16,6 +16,13 @@ export class ReservationCleanupJob
     private readonly handler: ReleaseExpiredReservationsHandler,
     private readonly intervalMs: number,
   ) {}
+  setProjectReconciler(
+    reconcile: Parameters<
+      ReleaseExpiredReservationsHandler['setProjectReconciler']
+    >[0],
+  ): void {
+    this.handler.setProjectReconciler(reconcile);
+  }
   onApplicationBootstrap(): void {
     this.timer = setInterval(() => void this.runOnce(), this.intervalMs);
     this.timer.unref();

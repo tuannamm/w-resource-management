@@ -49,6 +49,7 @@ export class ProjectPatchDto {
   @optional() @IsInt() @Min(1) version?: number;
 }
 export class ProjectQueryDto extends CursorPageQuery(projectListSpec) {
-  @optional() @IsIn(['active', 'archived']) status?: 'active' | 'archived';
+  @optional() @IsIn(['active', 'submitted', 'completed', 'archived']) status?:
+    'active' | 'submitted' | 'completed' | 'archived';
   @optional() @IsString() search?: string;
 }

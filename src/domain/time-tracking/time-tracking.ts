@@ -1,6 +1,8 @@
 import { copyState } from '../snapshot';
 import type { Actor } from '../actor';
 import type { ProjectAccess } from '../project/project-access';
+import { requireActive } from '../project/project';
+
 export type { Actor } from '../actor';
 export { canSeeProject, isParticipant } from '../project/project-access';
 import { DomainError } from '../errors/domain-error';
@@ -11,7 +13,7 @@ export const MAX_ENTRY_MINUTES = 1440;
 export interface ProjectFacts extends ProjectAccess {
   id: string;
   name: string;
-  status: 'active' | 'archived';
+  status: 'active' | 'submitted' | 'completed' | 'archived';
   /** Absent = no budget (unlimited). Immutable once the project exists. */
   budgetMinutes?: number;
 }
@@ -335,7 +337,7 @@ export class Timesheet {
     } = input;
     // BT-D3: only the project manager submits; nobody reviews their own project (BT-D9).
     if (actor.userId !== project.managerId) fail('NOT_PROJECT_MANAGER');
-    if (project.status !== 'active') fail('PROJECT_ARCHIVED');
+    requireActive(project);
     requireUnlocked(stored?.status);
     transition(stored?.status ?? 'draft', 'submitted');
     const roundEntries = entries.filter((entry) =>
@@ -452,6 +454,8 @@ export interface BudgetReservationState {
   requestId: string;
   projectId: string;
   timesheetId: string;
+  subjectType?: 'timesheet' | 'project';
+  reviewRound?: number;
   minutes: number;
   status: ReservationStatus;
   createdAt: Date;

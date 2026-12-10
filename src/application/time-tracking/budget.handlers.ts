@@ -144,6 +144,17 @@ export class ReserveBudgetHandler {
  * Pending/unavailable records stay, and approved guards await the decision event.
  */
 export class ReleaseExpiredReservationsHandler {
+  private projectReconciler?: (
+    requestId: string,
+    status: 'approved' | 'rejected' | 'not_found',
+  ) => Promise<boolean>;
+  setProjectReconciler(
+    reconcile: NonNullable<
+      ReleaseExpiredReservationsHandler['projectReconciler']
+    >,
+  ): void {
+    this.projectReconciler = reconcile;
+  }
   constructor(
     private readonly repository: TimeTrackingRepository,
     private readonly budget: BudgetRepository,
@@ -177,6 +188,18 @@ export class ReleaseExpiredReservationsHandler {
         }
         if (status === 'pending') {
           keptInBatch++;
+          continue;
+        }
+        if (
+          (await this.budget.reservation(id))?.toSnapshot().subjectType ===
+          'project'
+        ) {
+          if (
+            this.projectReconciler &&
+            (await this.projectReconciler(id, status))
+          )
+            settled++;
+          else keptInBatch++;
           continue;
         }
         if (status === 'approved') {

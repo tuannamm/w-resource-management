@@ -44,6 +44,29 @@ export class ProjectPersistenceEntity {
   @Field({ type: String })
   status!: string;
 
+  @Field({ type: Number, default: 0 })
+  reviewRound!: number;
+  @Field({ type: Date })
+  submittedAt!: Date;
+  @Field({ type: String })
+  submittedBy!: string;
+  @Field({ type: Object })
+  decision!: object;
+  @Field({ type: String })
+  statusBeforeArchive!: string;
+  @Field({ type: String })
+  currentApprovalRequestId!: string;
+  @Field({ type: [String] })
+  decidedRequestIds!: string[];
+  @Field({ type: String })
+  reservationRequestId!: string;
+  @Field({ type: Number })
+  taskLockSeq!: number;
+  @Field({ type: Number })
+  managerLockSeq!: number;
+  @Field({ type: Number })
+  writeLockSeq!: number;
+
   @Field({ type: String })
   managerId!: string;
 

@@ -16,6 +16,7 @@ import {
   type TimeEntry,
   type Timesheet,
 } from '../../../../domain/time-tracking/time-tracking';
+import { projectNotActive } from '../../../../domain/project/project';
 import type { Page } from '../../../../application/ports/resource.ports';
 import {
   TimeTrackingRepository,
@@ -58,7 +59,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   private readonly entryModel: Model<EntryRow>;
   private readonly sheetModel: Model<SheetRow>;
   constructor(
-    connection: Connection,
+    private readonly connection: Connection,
     private readonly uow?: Pick<UnitOfWork, 'currentSession'>,
   ) {
     super();
@@ -80,6 +81,20 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   }
   private session() {
     return this.uow?.currentSession() ?? null;
+  }
+  private async lockActiveProject(projectId: string): Promise<void> {
+    const result = await this.connection
+      .db!.collection<any>('projects')
+      .updateOne(
+        { _id: projectId, status: 'active', deletedAt: null },
+        { $inc: { writeLockSeq: 1 } },
+        { session: this.session() ?? undefined },
+      );
+    if (result.matchedCount === 1) return;
+    const row = await this.connection
+      .db!.collection<any>('projects')
+      .findOne({ _id: projectId }, { session: this.session() ?? undefined });
+    throw projectNotActive(row?.status);
   }
   async entry(id: string) {
     const row = await this.entryModel
@@ -244,6 +259,7 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
     now: Date,
     newSheetId: string,
   ) {
+    await this.lockActiveProject(projectId);
     const session = this.session() ?? undefined;
     const updated = await this.sheetModel
       .updateOne(
@@ -326,6 +342,10 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
     });
   }
   async saveSheet(sheet: Timesheet, expectedVersion: number) {
+    await this.lockActiveProject(sheet.projectId);
+    await this.saveDecidedSheet(sheet, expectedVersion);
+  }
+  async saveDecidedSheet(sheet: Timesheet, expectedVersion: number) {
     const { _id: id, ...rest } = TimesheetMapper.toPersistence(sheet);
     const session = this.uow?.currentSession();
     if (expectedVersion === 0) {
@@ -378,6 +398,9 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   }
   // The conditional editSeq write serializes SM edits with reservation attachment.
   async lockSheetForEdit(sheetId: string) {
+    const sheet = await this.sheet(sheetId);
+    if (!sheet) fail('TIMESHEET_NOT_FOUND');
+    await this.lockActiveProject(sheet.projectId);
     const result = await this.sheetModel
       .updateOne(
         {

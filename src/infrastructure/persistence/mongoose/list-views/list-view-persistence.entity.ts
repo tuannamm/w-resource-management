@@ -59,6 +59,18 @@ export class ProjectListViewPersistenceEntity {
 
   @Field({ type: String, required: true })
   status!: string;
+  @Field({ type: Number, default: 0 })
+  reviewRound!: number;
+  @Field({ type: Date })
+  submittedAt!: Date;
+  @Field({ type: String })
+  submittedBy!: string;
+  @Field({ type: Object })
+  decision!: object;
+  @Field({ type: String })
+  statusBeforeArchive!: string;
+  @Field({ type: String })
+  currentApprovalRequestId!: string;
 
   @Field({ type: String, required: true })
   managerId!: string;

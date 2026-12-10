@@ -15,6 +15,7 @@ export function fromDocument<T>(document: any): T {
     _id,
     managerLockSeq: _managerLockSeq,
     taskLockSeq: _taskLockSeq,
+    writeLockSeq: _writeLockSeq,
     ...rest
   } = document;
   const iso = (value: unknown) =>
@@ -25,6 +26,7 @@ export function fromDocument<T>(document: any): T {
     'deletedAt',
     'managerAssignedAt',
     'reviewedAt',
+    'submittedAt',
   ]) {
     if (field in rest) rest[field] = iso(rest[field]);
   }
@@ -33,6 +35,8 @@ export function fromDocument<T>(document: any): T {
       ...member,
       addedAt: iso(member.addedAt),
     }));
+  if (rest.decision)
+    rest.decision = { ...rest.decision, at: iso(rest.decision.at) };
   return { id: _id, ...rest } as T;
 }
 export function toDocument<T extends { id: string }>(value: T) {
@@ -42,7 +46,12 @@ export function toDocument<T extends { id: string }>(value: T) {
 
 export const ProjectMapper = {
   toDomain: (document: object): Project =>
-    Project.reconstitute(fromDocument<ProjectState>(document)),
+    Project.reconstitute({
+      ...fromDocument<ProjectState>(document),
+      taskLockSeq: (document as ProjectState).taskLockSeq,
+      managerLockSeq: (document as ProjectState).managerLockSeq,
+      writeLockSeq: (document as ProjectState).writeLockSeq,
+    }),
   toPersistence: (project: Project) => toDocument(project.toSnapshot()),
 };
 export const TaskMapper = {

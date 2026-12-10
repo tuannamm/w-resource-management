@@ -21,6 +21,7 @@ import {
 } from '../../application/ports/list-views.ports';
 import { TimeTrackingRepository } from '../../application/time-tracking/ports';
 import { LIST_VIEW_PROJECTOR } from '../../bootstrap/tokens';
+import { ProjectSettlementHandler } from '../../application/project-review/project-settlement.handler';
 
 export const MAX_APPROVAL_NOTE_LENGTH = 1000;
 
@@ -98,6 +99,7 @@ export class ApprovalEventsController {
     @Optional()
     @Inject(TimeTrackingRepository)
     private readonly timeTracking?: TimeTrackingRepository,
+    @Optional() private readonly projectSettlement?: ProjectSettlementHandler,
   ) {}
 
   @ConsumedEvent({
@@ -120,6 +122,11 @@ export class ApprovalEventsController {
         event.data.requestId,
       );
     }
+    if (event.data.subject.type === 'project' && this.projectSettlement)
+      await this.projectSettlement.created(
+        event.data.subject.id,
+        event.data.requestId,
+      );
   }
 
   @ConsumedEvent({

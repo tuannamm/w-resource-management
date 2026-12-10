@@ -86,6 +86,29 @@ import { ProjectController } from './presentation/tcp/project.controller';
 import { ResourceController } from './presentation/tcp/resource.controller';
 import { TaskController } from './presentation/tcp/task.controller';
 import { TimeTrackingModule } from './time-tracking.module';
+import {
+  ProjectReviewRepository,
+  ProjectReviewPublisher,
+} from './application/ports/project-review.ports';
+import {
+  ProjectReviewEntryHandler,
+  ProjectSubmissionHandler,
+} from './application/project-review/project-review.handlers';
+import { ProjectSettlementHandler } from './application/project-review/project-settlement.handler';
+import { MongoProjectReviewRepository } from './infrastructure/persistence/mongoose/project-review.repository';
+import { ProjectReviewController } from './presentation/tcp/project-review.controller';
+import {
+  ProjectSubmittedEvent,
+  ProjectReviewApprovedEvent,
+  projectRejectedEvent,
+  ProjectReviewEntryChangedEvent,
+} from './infrastructure/events/project-review.events';
+import { CommandBus as OutboxCommandBus } from '@lib-infrastructure/events';
+import {
+  ProjectFactsPort,
+  IdGenerator,
+} from './application/time-tracking/ports';
+import { ReservationCleanupJob } from './infrastructure/jobs/reservation-cleanup.job';
 
 export interface AppModuleOptions {
   readonly env?: Record<string, string | undefined>;
@@ -201,6 +224,7 @@ export class AppModule {
         }),
       ],
       controllers: [
+        ProjectReviewController,
         ResourceController,
         ProjectController,
         TaskController,
@@ -209,6 +233,148 @@ export class AppModule {
         UserEventsController,
       ],
       providers: [
+        {
+          provide: ProjectReviewRepository,
+          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          useFactory: (connection: DatabaseConnection, uow: UnitOfWork) =>
+            new MongoProjectReviewRepository(connection, uow),
+        },
+        {
+          provide: ProjectReviewPublisher,
+          inject: [EventBus, OutboxCommandBus],
+          useFactory: (
+            events: EventBus,
+            commands: OutboxCommandBus,
+          ): ProjectReviewPublisher => ({
+            submitted: async (data, scopeRevision) => {
+              await events.publish(new ProjectSubmittedEvent(data));
+              commands.send(
+                new CreateApprovalRequestCommand({
+                  subject: {
+                    type: 'project',
+                    id: data.projectId,
+                    label: data.projectName,
+                  },
+                  scope: { projectId: data.projectId, label: data.projectName },
+                  scopeRevision,
+                  approvers: [],
+                }),
+              );
+            },
+            approved: async (data) => {
+              await events.publish(new ProjectReviewApprovedEvent(data));
+            },
+            rejected: async (data) => {
+              await events.publish(projectRejectedEvent(data));
+            },
+            entryChanged: async (data) => {
+              await events.publish(new ProjectReviewEntryChangedEvent(data));
+            },
+          }),
+        },
+        {
+          provide: ProjectSubmissionHandler,
+          inject: [
+            PROJECT_REPOSITORY,
+            ProjectReviewRepository,
+            TimeTrackingClock,
+            UnitOfWork,
+            ProjectReviewPublisher,
+            LIST_VIEW_PROJECTOR,
+            BudgetRepository,
+          ],
+          useFactory: (projects, review, clock, uow, events, views, budget) =>
+            new ProjectSubmissionHandler(
+              projects,
+              review,
+              clock,
+              uow,
+              events,
+              views,
+              budget,
+            ),
+        },
+        {
+          provide: ProjectReviewEntryHandler,
+          inject: [
+            PROJECT_REPOSITORY,
+            ProjectReviewRepository,
+            TimeTrackingRepository,
+            ProjectFactsPort,
+            TimeTrackingClock,
+            IdGenerator,
+            UnitOfWork,
+            ProjectReviewPublisher,
+            BudgetRepository,
+          ],
+          useFactory: (
+            projects,
+            review,
+            entries,
+            facts,
+            clock,
+            ids,
+            uow,
+            events,
+            budget,
+          ) =>
+            new ProjectReviewEntryHandler(
+              projects,
+              review,
+              entries,
+              facts,
+              clock,
+              ids,
+              uow,
+              events,
+              budget,
+            ),
+        },
+        {
+          provide: ProjectSettlementHandler,
+          inject: [
+            PROJECT_REPOSITORY,
+            ProjectReviewRepository,
+            TimeTrackingRepository,
+            BudgetRepository,
+            TimeTrackingClock,
+            UnitOfWork,
+            ProjectReviewPublisher,
+            LIST_VIEW_PROJECTOR,
+            ConfigService,
+            ReservationCleanupJob,
+          ],
+          useFactory: (
+            projects,
+            review,
+            entries,
+            budget,
+            clock,
+            uow,
+            events,
+            views,
+            config: ConfigService,
+            cleanup: ReservationCleanupJob,
+          ) => {
+            const logger = new Logger(ProjectSettlementHandler.name);
+            const handler = new ProjectSettlementHandler(
+              projects,
+              review,
+              entries,
+              budget,
+              clock,
+              uow,
+              events,
+              views,
+              Number(config.get('BUDGET_RESERVATION_TTL_MS')) || undefined,
+              { warn: (message) => logger.warn(message) },
+            );
+            cleanup.setProjectReconciler((id, result) =>
+              handler.reconcile(id, result),
+            );
+            return handler;
+          },
+        },
         DiscoveredActivityLogClient,
         {
           provide: AUTHORIZATION_CHECKER,
@@ -304,6 +470,7 @@ export class AppModule {
             LIST_VIEW_PROJECTOR,
             TASK_LIST_VIEW_READER,
             BudgetRepository,
+            ProjectSettlementHandler,
           ],
           useFactory: (
             projects: ProjectRepository,
@@ -315,6 +482,7 @@ export class AppModule {
             listViews: ListViewProjector,
             taskViews: TaskListViewReader,
             budget: BudgetRepository,
+            projectSettlement: ProjectSettlementHandler,
           ) => {
             const logger = new Logger(ApplyApprovalDecisionHandler.name);
             return new ApplyApprovalDecisionHandler(
@@ -331,6 +499,7 @@ export class AppModule {
               taskViews,
               budget,
               { warn: (message) => logger.warn(message) },
+              projectSettlement,
             );
           },
         },
