@@ -43,6 +43,20 @@ it.each([
     expect(new ProjectReviewEntryChangedEvent(data).activity).toEqual({
       target: { type: 'project', id: 'p', label: `${summary} · Dự án` },
       scope: { projectId: 'p', label: 'Dự án' },
+      detail: {
+        key: 'project.review_entry_changed',
+        params: {
+          operation,
+          projectName: 'Dự án',
+          workDate: before?.workDate ?? after.workDate,
+          workDateAfter: after.workDate,
+          minutesBefore: before?.durationMinutes ?? null,
+          minutesAfter: after.durationMinutes,
+          taskChanged: !!before && before.taskId !== after.taskId,
+          noteChanged: false,
+          billableChanged: false,
+        },
+      },
     });
   },
 );

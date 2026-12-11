@@ -136,6 +136,13 @@ const PAYLOADS: { [K in ResourceFactKey]: ResourceFactData[K] } = {
   'task.status_changed': { ...taskData, from: 'todo', to: 'in_progress' },
   'task.assignee_changed': { ...taskData, previousAssigneeId: 'u1' },
   'task.deleted': taskData,
+  'task.custom_fields_changed': {
+    taskId: 't1',
+    projectId: 'p1',
+    schemaVersion: 2,
+    changedKeys: ['a_field'],
+    entityVersion: 3,
+  },
   'task.type_changed': { ...taskData, typeId: 'ty2', previousTypeId: 'ty1' },
   'project_type.created': catalogType,
   'project_type.updated': catalogType,
@@ -216,5 +223,8 @@ it.each(Object.keys(PAYLOADS) as ResourceFactKey[])(
     if (key === 'project.budget_changed')
       expect(published[0].activity).toBeUndefined();
     else expect(findActivityBlockIssues(published[0].activity)).toEqual([]);
+    if (key.startsWith('time_entry.') || key.startsWith('task_type.') || key.startsWith('project_type.') || key === 'task.type_changed') {
+      expect(published[0].activity).toMatchObject({ detail: { key, params: expect.any(Object) } });
+    }
   },
 );

@@ -20,6 +20,10 @@ import { TypeController } from '../type.controller';
 import {
   CreateTypeInput,
   SetTypeActiveInput,
+  AddFieldInput,
+  UpdateFieldInput,
+  ReorderFieldsInput,
+  GetSchemaInput,
   UpdateTypeInput,
 } from './type.dto';
 import {
@@ -77,6 +81,10 @@ const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
   'resource.taskTypes.update': UpdateTypeInput,
   'resource.taskTypes.activate': SetTypeActiveInput,
   'resource.taskTypes.deactivate': SetTypeActiveInput,
+  'resource.taskTypes.addField': AddFieldInput,
+  'resource.taskTypes.updateField': UpdateFieldInput,
+  'resource.taskTypes.reorderFields': ReorderFieldsInput,
+  'resource.taskTypes.getSchema': GetSchemaInput,
   'projects.activities.list': ListProjectActivitiesInput,
   'resource.projects.list': ListProjectsInput,
   'resource.projects.create': CreateProjectInput,

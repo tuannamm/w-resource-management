@@ -554,6 +554,8 @@ it('emits task facts for every task path including bulk reassignment and approva
     [
       'task.created',
       {
+        schemaVersion: null,
+        customFields: {},
         typeId: TASK_TYPE_ID,
         taskId,
         projectId,

@@ -102,6 +102,22 @@ export function entryChangeSummary({
 }
 const entryActivity = (d: ProjectReviewEntryChangedData) => ({
   ...activity(d),
+  detail: {
+    key: 'project.review_entry_changed',
+    params: {
+      operation: d.operation,
+      projectName: d.projectName.slice(0, MAX_ACTIVITY_LABEL_LENGTH),
+      workDate: String((d.before ?? d.after).workDate),
+      workDateAfter: String(d.after.workDate),
+      minutesBefore: d.before ? Number(d.before.durationMinutes) : null,
+      minutesAfter: Number(d.after.durationMinutes),
+      taskChanged: Boolean(d.before && d.before.taskId !== d.after.taskId),
+      noteChanged: Boolean(d.before && d.before.note !== d.after.note),
+      billableChanged: Boolean(
+        d.before && d.before.billable !== d.after.billable,
+      ),
+    },
+  },
   target: {
     type: 'project',
     id: d.projectId,

@@ -75,6 +75,7 @@ export class GetTaskInput {
   'estimateMinutes',
   'labels',
   'typeId',
+  'customFields',
   'version',
 )
 export class UpdateTaskInput extends TaskPatchDto {

@@ -1,8 +1,10 @@
 import type { Actor } from '../../domain/project/project-access';
-import type {
-  CatalogType,
-  TypePatch,
-  TypeState,
+import type { FieldInput, FieldPatch } from '../../domain/type/custom-fields';
+import {
+  TaskType,
+  type CatalogType,
+  type TypePatch,
+  type TypeState,
 } from '../../domain/type/type';
 import type { Clock, IdGenerator } from '../ports/resource.ports';
 import type { TransactionRunner } from '../ports/task-completion.ports';
@@ -18,6 +20,11 @@ export type TypeCreate = Pick<TypeState, 'code' | 'name' | 'color' | 'icon'> & {
 function typeView(type: CatalogType) {
   const { createdAt: _created, updatedAt: _updated, ...view } = type.toSnapshot();
   return view;
+}
+
+function taskType(type: CatalogType): TaskType {
+  if (!(type instanceof TaskType)) return fail('TYPE_NOT_FOUND', 'Type not found');
+  return type;
 }
 
 function requireTypeManager(actor: Actor): void {
@@ -79,6 +86,38 @@ export class TypeCatalogHandler {
 
   setActive(actor: Actor, id: string, active: boolean, version: number) {
     return this.change(actor, id, version, (type) => type.setActive(active));
+  }
+
+  /** Task types only; every effective change makes a new schema version. */
+  addField(actor: Actor, id: string, version: number, field: FieldInput) {
+    return this.change(actor, id, version, (type) =>
+      taskType(type).addField(field),
+    );
+  }
+
+  updateField(
+    actor: Actor,
+    id: string,
+    key: string,
+    version: number,
+    patch: FieldPatch,
+  ) {
+    return this.change(actor, id, version, (type) =>
+      taskType(type).changeField(key, patch),
+    );
+  }
+
+  reorderFields(actor: Actor, id: string, version: number, keys: string[]) {
+    return this.change(actor, id, version, (type) =>
+      taskType(type).reorderFields(keys),
+    );
+  }
+
+  /** Readable by every signed-in user, like the catalog itself. */
+  async getSchema(id: string, version: number) {
+    const schema = await this.types.findSchema(id, version);
+    if (!schema) return fail('SCHEMA_NOT_FOUND', 'Schema version not found');
+    return { ...schema, typeId: id };
   }
 
   private async change(

@@ -8,8 +8,12 @@ import {
   TASK_TYPE_CATALOG,
 } from '../../bootstrap/tokens';
 import {
+  AddFieldInput,
   CreateTypeInput,
+  GetSchemaInput,
+  ReorderFieldsInput,
   SetTypeActiveInput,
+  UpdateFieldInput,
   UpdateTypeInput,
 } from './dto/type.dto';
 import { ResourceErrorFilter } from './filters/resource-error.filter';
@@ -92,5 +96,39 @@ export class TypeController {
     @CurrentActor() actor: GatewayActor,
   ) {
     return this.taskTypes.setActive(actor, input.id, false, input.version);
+  }
+
+  @MessagePattern('resource.taskTypes.addField')
+  addTaskTypeField(
+    @Payload() { id, version, ...field }: AddFieldInput,
+    @CurrentActor() actor: GatewayActor,
+  ) {
+    return this.taskTypes.addField(actor, id, version, field);
+  }
+  @MessagePattern('resource.taskTypes.updateField')
+  updateTaskTypeField(
+    @Payload() { id, key, version, ...patch }: UpdateFieldInput,
+    @CurrentActor() actor: GatewayActor,
+  ) {
+    return this.taskTypes.updateField(actor, id, key, version, patch);
+  }
+  @MessagePattern('resource.taskTypes.reorderFields')
+  reorderTaskTypeFields(
+    @Payload() input: ReorderFieldsInput,
+    @CurrentActor() actor: GatewayActor,
+  ) {
+    return this.taskTypes.reorderFields(
+      actor,
+      input.id,
+      input.version,
+      input.keys,
+    );
+  }
+  @MessagePattern('resource.taskTypes.getSchema')
+  getTaskTypeSchema(
+    @Payload() input: GetSchemaInput,
+    @CurrentActor() _actor: GatewayActor,
+  ) {
+    return this.taskTypes.getSchema(input.id, input.version);
   }
 }

@@ -4,6 +4,7 @@ import {
   IsDateString,
   IsIn,
   IsInt,
+  IsObject,
   IsString,
   IsUUID,
   Max,
@@ -21,6 +22,9 @@ import { taskListSpec } from '../../../bootstrap/list-specs';
 import { priorities, statuses } from './constants';
 export class TaskCreateDto {
   @IsUUID('4') typeId: string;
+  /** Version of the type's fields the client rendered; a newer one is SCHEMA_VERSION_CONFLICT. */
+  @optional() @IsInt() @Min(1) schemaVersion?: number;
+  @optional() @IsObject() customFields?: Record<string, unknown>;
   @IsString() @MinLength(1) @MaxLength(200) title: string;
   @optional() @IsString() @MaxLength(2000) description?: string;
   @optional() @IsIn(priorities) priority?: (typeof priorities)[number];
@@ -36,7 +40,11 @@ export class TaskCreateDto {
   labels?: string[];
 }
 export class TaskPatchDto {
+  /** Only the task's own type is accepted; anything else is TYPE_IMMUTABLE. */
   @optional() @IsUUID('4') typeId?: string;
+  @optional() @IsInt() @Min(1) schemaVersion?: number;
+  /** A value sets a key, null clears it; other keys stay. */
+  @optional() @IsObject() customFields?: Record<string, unknown>;
   @optional() @IsString() @MinLength(1) @MaxLength(200) title?: string;
   @optional() @IsString() @MaxLength(2000) description?: string;
   @optional() @IsIn(priorities) priority?: (typeof priorities)[number];

@@ -1,10 +1,16 @@
-import { requireActive } from '../../domain/project/project';
+import { requireActive, type Project } from '../../domain/project/project';
 import {
   canAssignTask,
   canManageProject,
   isParticipant,
 } from '../../domain/project/project-access';
 import { Task } from '../../domain/task/task';
+import {
+  applyValuePatch,
+  validateNewValues,
+  type FieldDefinition,
+  type ValueContext,
+} from '../../domain/type/custom-fields';
 import { changeTaskStatus } from '../../domain/task/task-status';
 import {
   noopListViewProjector,
@@ -43,6 +49,12 @@ import {
   DeleteTaskCommand,
   UpdateTaskCommand,
 } from './task.commands';
+
+/** User fields accept the project manager and the members. */
+const participantsOf = (project: Project): ValueContext => ({
+  isParticipant: (userId) =>
+    isParticipant({ userId, permissions: new Set() }, project),
+});
 
 function createProjectManagerLockConflictError(): Error {
   const error = new Error(
@@ -112,9 +124,25 @@ export class CreateTaskHandler {
           throw createProjectTaskLockConflictError();
         }
         await useType(this.types, input.typeId);
+        // Read after the lock above, so the schema cannot move before this commits.
+        const schema =
+          (await this.types.find(input.typeId))?.currentSchema() ?? null;
+        const { schemaVersion, customFields, ...fields } = input;
+        if (schema && schemaVersion !== undefined && schemaVersion !== schema.version)
+          fail('SCHEMA_VERSION_CONFLICT', 'Task type fields changed', {
+            currentSchemaVersion: schema.version,
+          });
+        const values = validateNewValues(
+          schema?.fields ?? [],
+          customFields,
+          participantsOf(project),
+        );
         const now = this.clock.now();
         const task = Task.create({
-          ...input,
+          ...fields,
+          ...(schema
+            ? { schemaVersion: schema.version, customFields: values }
+            : {}),
           id: this.ids.next(),
           projectId,
           number: await this.tasks.nextNumber(projectId),
@@ -166,6 +194,17 @@ export class UpdateTaskHandler {
     private readonly listViews: ListViewProjector = noopListViewProjector,
     private readonly types: TypeUsage = anyTypeUsable,
   ) {}
+  /** The definitions of the version the task was created with; none for old tasks. */
+  private async schemaFields(task: Task): Promise<FieldDefinition[]> {
+    if (task.schemaVersion == null || !task.typeId) return [];
+    const schema = await this.types.findSchema?.(
+      task.typeId,
+      task.schemaVersion,
+    );
+    if (schema === null)
+      return fail('SCHEMA_NOT_FOUND', 'Schema version not found');
+    return schema?.fields ?? [];
+  }
   async execute({ actor, id, input }: UpdateTaskCommand) {
     return this.uow.run(async () => {
       const { task, project } = await loadTask(
@@ -176,16 +215,31 @@ export class UpdateTaskHandler {
       );
       requireActive(project);
       requireTaskEditor(actor, project, task);
-      checkVersion(task.version, input.version);
+      const { version, typeId, schemaVersion, customFields, ...patch } = input;
+      if (typeId !== undefined && typeId !== task.typeId)
+        fail('TYPE_IMMUTABLE', 'Task type cannot be changed', {
+          typeId: task.typeId ?? null,
+        });
+      checkVersion(task.version, version);
       const locked = await this.projects.lockActiveForTask(project.id, {
         expectedVersion: project.version,
       });
       if (!locked) {
         throw createProjectTaskLockConflictError();
       }
-      const { version, ...patch } = input;
-      if (patch.typeId && patch.typeId !== task.typeId)
-        await useType(this.types, patch.typeId);
+      if (customFields !== undefined) {
+        if (schemaVersion !== undefined && schemaVersion !== task.schemaVersion)
+          fail('SCHEMA_VERSION_CONFLICT', 'Task fields use another version', {
+            currentSchemaVersion: task.schemaVersion ?? null,
+          });
+        const { values } = applyValuePatch(
+          await this.schemaFields(task),
+          task.customFields ?? {},
+          customFields,
+          participantsOf(project),
+        );
+        task.setCustomFields(values);
+      }
       task.update(patch);
       await saveTask(this.tasks, this.clock, task, version);
       await this.listViews.onTaskUpdated(task);

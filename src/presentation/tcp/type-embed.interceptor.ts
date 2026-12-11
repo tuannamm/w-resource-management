@@ -18,7 +18,8 @@ const isRow = (value: unknown): value is Row =>
 
 /**
  * Detail views carry `typeId`; clients get `type` instead. A task has a
- * `projectId`, a project does not. List rows already come with `type`.
+ * `projectId`, a project does not, and a task also gets the custom field
+ * definitions of its own schema version. List rows already come with `type`.
  */
 @Injectable()
 export class TypeEmbedInterceptor implements NestInterceptor {
@@ -46,6 +47,13 @@ export class TypeEmbedInterceptor implements NestInterceptor {
     const types = 'projectId' in view ? this.taskTypes : this.projectTypes;
     const type =
       typeof typeId === 'string' ? await types.find(typeId) : null;
-    return { ...view, type: type?.summary() ?? null };
+    if (!('projectId' in view)) return { ...view, type: type?.summary() ?? null };
+    // The definitions of the version the task was created with, never the latest.
+    const { schemaVersion } = view;
+    const schema =
+      typeof typeId === 'string' && typeof schemaVersion === 'number'
+        ? await types.findSchema(typeId, schemaVersion)
+        : null;
+    return { ...view, type: type?.summary() ?? null, fields: schema?.fields ?? [] };
   }
 }

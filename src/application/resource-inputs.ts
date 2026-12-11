@@ -20,6 +20,8 @@ export interface ProjectPatch {
 }
 export interface TaskCreate {
   typeId: string;
+  schemaVersion?: number;
+  customFields?: Record<string, unknown>;
   title: string;
   description?: string;
   priority?: TaskPriority;
@@ -29,7 +31,11 @@ export interface TaskCreate {
   labels?: string[];
 }
 export interface TaskPatch {
+  /** Accepted only when it equals the task's own type. */
   typeId?: string;
+  schemaVersion?: number;
+  /** A value sets a key, null clears it. */
+  customFields?: Record<string, unknown>;
   title?: string;
   description?: string;
   priority?: TaskPriority;

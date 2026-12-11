@@ -23,6 +23,7 @@ function setup() {
       rows.set(type.id, type);
     },
     save: async () => true,
+    findSchema: async () => null,
     lockActive: async (id) => rows.get(id)?.active === true,
   };
   let next = 0;

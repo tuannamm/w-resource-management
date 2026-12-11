@@ -54,6 +54,26 @@ export function taskRow(task: Task): TaskRow {
   };
 }
 
+/** Additive on top of the row: what a new task was created with. */
+export interface TaskCreatedRow extends TaskRow {
+  schemaVersion: number | null;
+  customFields: Record<string, unknown>;
+}
+export function taskCreatedRow(task: Task): TaskCreatedRow {
+  return {
+    ...taskRow(task),
+    schemaVersion: task.schemaVersion ?? null,
+    customFields: task.customFields ?? {},
+  };
+}
+export interface TaskCustomFieldsChangedFact {
+  taskId: string;
+  projectId: string;
+  schemaVersion: number;
+  changedKeys: string[];
+  entityVersion: number;
+}
+
 export interface EntryValues {
   taskId: string;
   userId: string;
@@ -115,8 +135,11 @@ export interface TypeFact {
   icon: string;
   active: boolean;
   entityVersion: number;
+  /** Task types only; moves when the field set changes. */
+  schemaVersion?: number;
 }
 export function typeFact(type: CatalogType): TypeFact {
+  const schema = type.currentSchema();
   return {
     typeId: type.id,
     code: type.code,
@@ -125,6 +148,7 @@ export function typeFact(type: CatalogType): TypeFact {
     icon: type.icon,
     active: type.active,
     entityVersion: type.version,
+    ...(schema ? { schemaVersion: schema.version } : {}),
   };
 }
 
@@ -142,10 +166,12 @@ export interface ResourceFactData extends Record<TypeFactKey, TypeFact> {
   'project.deleted': ProjectRow;
   'project.member_removed': ProjectRow & { userId: string };
   'project.budget_changed': BudgetFact;
-  'task.created': TaskRow;
+  'task.created': TaskCreatedRow;
   'task.status_changed': TaskRow & { from: TaskStatus; to: TaskStatus };
   'task.assignee_changed': TaskRow & { previousAssigneeId: string | null };
   'task.deleted': TaskRow;
+  'task.custom_fields_changed': TaskCustomFieldsChangedFact;
+  /** No longer emitted (task types are fixed at creation); old events still exist. */
   'task.type_changed': TaskRow & { previousTypeId: string | null };
   'time_entry.created': TimeEntryFact;
   'time_entry.updated': TimeEntryFact;

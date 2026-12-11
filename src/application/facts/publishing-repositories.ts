@@ -18,6 +18,7 @@ import type {
 } from '../time-tracking/ports';
 import {
   projectRow,
+  taskCreatedRow,
   taskRow,
   timeEntryFact,
   typeFact,
@@ -28,6 +29,14 @@ import {
 /** Same instance behaviour, with the listed methods replaced. */
 function override<T extends object>(inner: T, methods: Partial<T>): T {
   return Object.assign(Object.create(inner) as T, methods);
+}
+
+/** Keys whose value was set, changed or cleared, in key order. */
+function changedCustomFields(before: Task, after: Task): string[] {
+  const [old, now] = [before.customFields ?? {}, after.customFields ?? {}];
+  return [...new Set([...Object.keys(old), ...Object.keys(now)])]
+    .filter((key) => JSON.stringify(old[key]) !== JSON.stringify(now[key]))
+    .sort();
 }
 
 export function publishingProjects<T extends ProjectRepository>(
@@ -74,17 +83,21 @@ export function publishingTasks<
   return override<T>(inner, {
     create: async (task) => {
       await inner.create(task);
-      await facts.publish('task.created', taskRow(task));
+      await facts.publish('task.created', taskCreatedRow(task));
     },
     save: async (task, expectedVersion) => {
       const before = await inner.find(task.id);
       const saved = await inner.save(task, expectedVersion);
       if (!saved || !before) return saved;
       const row = taskRow(task);
-      if (!task.deletedAt && before.typeId !== task.typeId)
-        await facts.publish('task.type_changed', {
-          ...row,
-          previousTypeId: before.typeId ?? null,
+      const changedKeys = changedCustomFields(before, task);
+      if (!task.deletedAt && changedKeys.length && task.schemaVersion)
+        await facts.publish('task.custom_fields_changed', {
+          taskId: task.id,
+          projectId: task.projectId,
+          schemaVersion: task.schemaVersion,
+          changedKeys,
+          entityVersion: task.version,
         });
       if (task.deletedAt) await facts.publish('task.deleted', row);
       else if (before.status !== task.status)

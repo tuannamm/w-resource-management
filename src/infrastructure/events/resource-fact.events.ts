@@ -47,6 +47,17 @@ export class TaskRowData {
   @IsOptional() @IsString() assigneeId!: string | null;
   @IsInt() @Min(1) entityVersion!: number;
 }
+export class TaskCreatedData extends TaskRowData {
+  @IsOptional() @IsInt() schemaVersion!: number | null;
+  @IsOptional() @IsObject() customFields!: Record<string, unknown>;
+}
+export class TaskCustomFieldsChangedData {
+  @IsString() @IsNotEmpty() taskId!: string;
+  @IsString() @IsNotEmpty() projectId!: string;
+  @IsInt() @Min(1) schemaVersion!: number;
+  @IsArray() @IsString({ each: true }) changedKeys!: string[];
+  @IsInt() @Min(1) entityVersion!: number;
+}
 export class TaskStatusChangedData extends TaskRowData {
   @IsString() @IsNotEmpty() from!: string;
   @IsString() @IsNotEmpty() to!: string;
@@ -65,6 +76,7 @@ export class TypeFactData {
   @IsString() @IsNotEmpty() icon!: string;
   @IsBoolean() active!: boolean;
   @IsInt() @Min(1) entityVersion!: number;
+  @IsOptional() @IsInt() @Min(1) schemaVersion?: number;
 }
 export class TimeEntryData {
   @IsString() @IsNotEmpty() entryId!: string;
@@ -102,10 +114,11 @@ export const RESOURCE_FACT_DATA: Record<ResourceFactKey, new () => object> = {
   'project.deleted': ProjectRowData,
   'project.member_removed': ProjectMemberRemovedData,
   'project.budget_changed': ProjectBudgetChangedData,
-  'task.created': TaskRowData,
+  'task.created': TaskCreatedData,
   'task.status_changed': TaskStatusChangedData,
   'task.assignee_changed': TaskAssigneeChangedData,
   'task.deleted': TaskRowData,
+  'task.custom_fields_changed': TaskCustomFieldsChangedData,
   'task.type_changed': TaskTypeChangedData,
   'project_type.created': TypeFactData,
   'project_type.updated': TypeFactData,

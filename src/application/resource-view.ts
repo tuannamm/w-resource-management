@@ -52,6 +52,8 @@ export function taskView(task: Task, project: Project) {
   return {
     ...rest,
     typeId: task.typeId ?? null,
+    schemaVersion: task.schemaVersion ?? null,
+    customFields: task.customFields ?? {},
     projectKey: project.key,
     key: `${project.key}-${task.number}`,
   };

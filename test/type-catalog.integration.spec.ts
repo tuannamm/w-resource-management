@@ -212,20 +212,100 @@ describe('type catalogs (real Mongo rs0 + RabbitMQ)', () => {
         }),
       ),
     ).resolves.toMatchObject({ title: 'Renamed' });
-    await commands.execute(
-      new UpdateTaskCommand(admin, bugTask.id, { typeId: chore.id }),
-    );
-    const changed = await connection
-      .db!.collection(OUTBOX_COLLECTION)
-      .find({ routingKey: 'task.type_changed' })
-      .toArray();
-    expect(changed).toHaveLength(1);
+    // A task never changes type, so nothing announces a type change.
     await expect(
       commands.execute(
-        new UpdateTaskCommand(admin, bugTask.id, { typeId: bug.id }),
+        new UpdateTaskCommand(admin, bugTask.id, { typeId: chore.id }),
       ),
-    ).rejects.toMatchObject({ code: 'TYPE_INACTIVE' });
+    ).rejects.toMatchObject({ code: 'TYPE_IMMUTABLE' });
+    await expect(
+      connection
+        .db!.collection(OUTBOX_COLLECTION)
+        .countDocuments({ routingKey: 'task.type_changed' }),
+    ).resolves.toBe(0);
   }, 30_000);
+
+  it('versions custom fields: old tasks keep their schema, edits are guarded and published', async () => {
+    const type = await make(taskTypes, 'FIELDY');
+    const repository = app.get<TypeRepository>(TASK_TYPE_REPOSITORY);
+    const owner = await project('CF', (await make(projectTypes, 'CFP')).id);
+    const v2 = await taskTypes.addField(admin, type.id, 1, {
+      key: 'sev', label: 'Severity', type: 'select', required: true,
+      options: [{ value: 'low', label: 'Low' }, { value: 'high', label: 'High' }],
+    });
+    expect(v2).toMatchObject({ version: 2, schemaVersion: 2 });
+    const old: any = await commands.execute(
+      new CreateTaskCommand(admin, owner.id, {
+        title: 'Old', typeId: type.id, schemaVersion: 2, customFields: { sev: 'low' },
+      }),
+    );
+    expect(old).toMatchObject({ schemaVersion: 2, customFields: { sev: 'low' } });
+    const stored = await connection.db!.collection('tasks').findOne({ _id: old.id as never });
+    expect(stored).toMatchObject({ schemaVersion: 2, customFields: { sev: 'low' } });
+
+    // Version 3 renames the label and switches the option off; version 4 adds a required field.
+    await taskTypes.updateField(admin, type.id, 'sev', 2, {
+      label: 'Sev', options: [{ value: 'low', label: 'Low', active: false }, { value: 'high', label: 'High' }],
+    });
+    await taskTypes.addField(admin, type.id, 3, { key: 'env', label: 'Environment', type: 'text', required: true });
+    const current = await repository.find(type.id);
+    expect(current!.currentSchema()!.version).toBe(4);
+    expect((await repository.findSchema(type.id, 2))!.fields[0]).toMatchObject({ label: 'Severity' });
+    expect((await repository.findSchema(type.id, 1))!.fields).toEqual([]);
+    await expect(taskTypes.getSchema(type.id, 99)).rejects.toMatchObject({ code: 'SCHEMA_NOT_FOUND' });
+    await expect(taskTypes.addField(admin, type.id, 1, { key: 'zzz', label: 'Z', type: 'text' })).rejects.toMatchObject({ code: 'CONCURRENT_UPDATE' });
+
+    // The old task still takes the option that is off in the newer versions, and needs no env.
+    const same: any = await commands.execute(
+      new UpdateTaskCommand(admin, old.id, { customFields: { sev: 'high' }, version: 1 }),
+    );
+    expect(same.version).toBe(2);
+    await expect(
+      commands.execute(new UpdateTaskCommand(admin, old.id, { customFields: { env: 'prod' } })),
+    ).rejects.toMatchObject({ code: 'CUSTOM_FIELD_INVALID' });
+    await expect(
+      task(owner.id, type.id),
+    ).rejects.toMatchObject({ code: 'CUSTOM_FIELD_REQUIRED' });
+    await expect(
+      commands.execute(new CreateTaskCommand(admin, owner.id, {
+        title: 'Stale', typeId: type.id, schemaVersion: 2, customFields: { sev: 'high', env: 'x' },
+      })),
+    ).rejects.toMatchObject({ code: 'SCHEMA_VERSION_CONFLICT' });
+    const fresh: any = await commands.execute(
+      new CreateTaskCommand(admin, owner.id, {
+        title: 'Fresh', typeId: type.id, customFields: { sev: 'high', env: 'x' },
+      }),
+    );
+    expect(fresh.schemaVersion).toBe(4);
+    await expect(
+      commands.execute(new CreateTaskCommand(admin, owner.id, {
+        title: 'Off', typeId: type.id, customFields: { sev: 'low', env: 'x' },
+      })),
+    ).rejects.toMatchObject({ code: 'CUSTOM_FIELD_INVALID' });
+
+    // Two edits from the same version: exactly one wins.
+    const edits = await Promise.allSettled([
+      commands.execute(new UpdateTaskCommand(admin, old.id, { customFields: { sev: 'low' }, version: 2 })),
+      commands.execute(new UpdateTaskCommand(admin, old.id, { title: 'Other', version: 2 })),
+    ]);
+    expect(edits.map((edit) => edit.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect((edits.find((e) => e.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ code: 'CONCURRENT_UPDATE' });
+
+    const events = await connection.db!.collection(OUTBOX_COLLECTION)
+      .find({ routingKey: 'task.custom_fields_changed' }).toArray();
+    // The race winner may be the title edit, which changes no field.
+    expect(events.length).toBeGreaterThanOrEqual(1);
+    const published = JSON.stringify(events[0]);
+    expect(published).toContain('"changedKeys":["sev"]');
+    expect(published).toContain('"schemaVersion":2');
+    expect(published).toContain('Severity');
+    const updated = await connection.db!.collection(OUTBOX_COLLECTION)
+      .find({ routingKey: 'task_type.updated' }).toArray();
+    expect(JSON.stringify(updated)).toContain('"schemaVersion":4');
+    const created = await connection.db!.collection(OUTBOX_COLLECTION)
+      .find({ routingKey: 'task.created' }).toArray();
+    expect(JSON.stringify(created)).toContain('"customFields":{"sev":"low"}');
+  }, 60_000);
 
   it('never leaves a new reference to a type deactivated mid-transaction', async () => {
     const type = await make(taskTypes, 'RACE');

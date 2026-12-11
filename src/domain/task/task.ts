@@ -2,6 +2,7 @@ import { copyState } from '../snapshot';
 import { DomainError } from '../errors/domain-error';
 import { changeTaskStatus } from './task-status';
 import type { TaskStatus } from './task-status';
+import type { CustomFieldValues } from '../type/custom-fields';
 
 export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 
@@ -10,6 +11,9 @@ export interface TaskState {
   projectId: string;
   /** Absent only on data created before types existed. */
   typeId?: string;
+  /** Task-type schema version the custom fields were validated against; absent on old data. */
+  schemaVersion?: number;
+  customFields?: CustomFieldValues;
   number: number;
   title: string;
   description?: string;
@@ -35,6 +39,8 @@ export class Task {
   declare readonly id: string;
   declare readonly projectId: string;
   declare readonly typeId?: string;
+  declare readonly schemaVersion?: number;
+  declare readonly customFields?: CustomFieldValues;
   declare readonly number: number;
   declare readonly title: string;
   declare readonly description?: string;
@@ -78,11 +84,13 @@ export class Task {
         | 'dueDate'
         | 'estimateMinutes'
         | 'labels'
-        | 'typeId'
       >
     >,
   ): void {
     Object.assign(this, copyState(patch));
+  }
+  setCustomFields(customFields: CustomFieldValues): void {
+    Object.assign(this, { customFields: copyState(customFields) });
   }
   changeStatus(status: TaskStatus): boolean {
     if (!changeTaskStatus(this.status, status)) return false;

@@ -25,6 +25,13 @@ export class TaskPersistenceEntity {
   @Field({ type: String })
   typeId!: string;
 
+  /** Version of the type's fields the custom fields were validated against. */
+  @Field({ type: Number })
+  schemaVersion!: number;
+
+  @Field({ type: Object })
+  customFields!: object;
+
   @Field({ type: Number, required: true })
   number!: number;
 

@@ -7,11 +7,13 @@ import {
   type CatalogType,
   type TypeKind,
 } from '../../../domain/type/type';
+import type { SchemaSnapshot } from '../../../domain/type/custom-fields';
 import { TypeMapper } from './persistence-mapper';
 import { persistenceModel } from './persistence-model';
 import {
   ProjectTypePersistenceEntity,
   TaskTypePersistenceEntity,
+  TaskTypeSchemaPersistenceEntity,
 } from './type-persistence.entity';
 
 const KINDS = {
@@ -22,6 +24,8 @@ const KINDS = {
 export class MongoTypeRepository implements TypeRepository {
   private readonly model: Model<any>;
   private readonly toDomain: (document: object) => CatalogType;
+  /** Only task types keep schema versions. */
+  private readonly schemas: Model<any> | null;
   constructor(
     kind: TypeKind,
     connection: Connection,
@@ -30,6 +34,10 @@ export class MongoTypeRepository implements TypeRepository {
     const { entity, aggregate } = KINDS[kind];
     this.model = persistenceModel(connection, entity);
     this.toDomain = (document) => TypeMapper.toDomain(document, aggregate);
+    this.schemas =
+      kind === 'task'
+        ? persistenceModel(connection, TaskTypeSchemaPersistenceEntity)
+        : null;
   }
   // See MongoProjectRepository.ensureIndexes; the unique code is a business rule.
   async ensureIndexes(): Promise<void> {
@@ -55,13 +63,33 @@ export class MongoTypeRepository implements TypeRepository {
       .exec();
     return documents.map(this.toDomain);
   }
+  async findSchema(
+    typeId: string,
+    version: number,
+  ): Promise<SchemaSnapshot | null> {
+    if (!this.schemas) return null;
+    const stored = await this.schemas
+      .findOne({ _id: `${typeId}:${version}` })
+      .session(this.session())
+      .lean()
+      .exec();
+    if (stored) return { typeId, version, fields: stored.fields };
+    // A type made before fields has no stored copy of its first version.
+    const current = await this.find(typeId);
+    const schema = current?.currentSchema();
+    return schema?.version === version ? schema : null;
+  }
   async create(type: CatalogType): Promise<void> {
     await this.model.create([TypeMapper.toPersistence(type)], {
       session: this.session(),
     });
+    await this.storeSchema(type.currentSchema());
   }
   async save(type: CatalogType, expectedVersion: number): Promise<boolean> {
     const { _id, code: _code, ...fields } = TypeMapper.toPersistence(type);
+    const schema = type.currentSchema();
+    // Read first: the version being replaced may never have been copied out.
+    const before = schema ? await this.find(_id) : null;
     const result = await this.model
       .updateOne(
         { _id, version: expectedVersion },
@@ -69,7 +97,24 @@ export class MongoTypeRepository implements TypeRepository {
         { session: this.session() ?? undefined },
       )
       .exec();
-    return result.modifiedCount === 1;
+    if (result.modifiedCount !== 1) return false;
+    const previous = before?.currentSchema();
+    if (schema && previous && previous.version !== schema.version) {
+      await this.storeSchema(previous);
+      await this.storeSchema(schema);
+    }
+    return true;
+  }
+  private async storeSchema(schema: SchemaSnapshot | null): Promise<void> {
+    if (!schema || !this.schemas) return;
+    const { typeId, version, fields } = schema;
+    await this.schemas
+      .updateOne(
+        { _id: `${typeId}:${version}` },
+        { $setOnInsert: { typeId, version, fields, createdAt: new Date() } },
+        { upsert: true, session: this.session() ?? undefined },
+      )
+      .exec();
   }
   // shortcut: every new reference to one type serializes on this document and
   // relies on transaction retries; stripe the counter if creates start to fail.

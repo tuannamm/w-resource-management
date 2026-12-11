@@ -7,6 +7,7 @@ import type {
   ResourceFactData,
   ResourceFactKey,
   ResourceFacts,
+  TaskCustomFieldsChangedFact,
   TimeEntryFact,
 } from '../../application/facts/resource-facts';
 import { RESOURCE_FACT_EVENTS, truncateLabel } from './resource-fact.events';
@@ -81,6 +82,7 @@ export class OutboxResourceFacts implements ResourceFacts {
           id: data.typeId,
           label: truncateLabel(data.name),
         },
+        detail: { key, params: { typeName: truncateLabel(data.name) } },
       };
     const project = await this.read('projects', data.projectId);
     // Every label needs the project; without it the fact is still published.
@@ -94,20 +96,90 @@ export class OutboxResourceFacts implements ResourceFacts {
       const task = await this.read('tasks', taskId);
       return task ? `${project.key}-${task.number} ${task.title}` : project.key;
     };
-    if ('entryId' in data)
-      return block(
-        'time_entry',
-        data.entryId,
-        `${hours(data.minutes || (data.previous?.minutes ?? 0))} ngày ${day(data.workDate)} · ${await taskLabel(data.taskId)}`,
-      );
+    if ('entryId' in data) {
+      const task = await this.read('tasks', data.taskId);
+      return {
+        ...block(
+          'time_entry',
+          data.entryId,
+          `${hours(data.minutes || (data.previous?.minutes ?? 0))} ngày ${day(data.workDate)} · ${await taskLabel(data.taskId)}`,
+        ),
+        detail: {
+          key,
+          params: {
+            operation: key.split('.')[1],
+            workDate: data.workDate,
+            previousWorkDate: data.previous?.workDate ?? null,
+            minutesBefore: data.previous?.minutes ?? null,
+            minutesAfter: data.minutes,
+            taskKey: truncateLabel(
+              task ? `${project.key}-${task.number}` : project.key,
+            ),
+            taskTitle: truncateLabel(task?.title ?? ''),
+            projectName: truncateLabel(project.name),
+          },
+        },
+      };
+    }
     if ('timesheetId' in data)
       return block(
         'timesheet',
         data.timesheetId,
         `Timesheet ${project.name} tuần ${data.weekStart}`,
       );
-    if ('taskId' in data)
-      return block('task', data.taskId, await taskLabel(data.taskId));
+    if ('taskId' in data) {
+      const result = block('task', data.taskId, await taskLabel(data.taskId));
+      if (key === 'task.custom_fields_changed') {
+        const fact = data as TaskCustomFieldsChangedFact;
+        // Labels come from the schema version the task was written under.
+        const task = await this.read('tasks', data.taskId);
+        const schema = task?.typeId
+          ? await this.read(
+              'task_type_schemas',
+              `${task.typeId}:${fact.schemaVersion}`,
+            )
+          : null;
+        const labels = fact.changedKeys.map(
+          (changed) =>
+            (schema?.fields as { key: string; label: string }[] | undefined)?.find(
+              (field) => field.key === changed,
+            )?.label ?? changed,
+        );
+        return {
+          ...result,
+          detail: {
+            key,
+            params: {
+              taskName: result.target.label,
+              projectName: truncateLabel(project.name),
+              fields: truncateLabel(labels.join(', ')),
+              count: labels.length,
+            },
+          },
+        };
+      }
+      if (key !== 'task.type_changed') return result;
+      const typeId = 'typeId' in data ? data.typeId : null;
+      const current = typeId ? await this.read('task_types', typeId) : null;
+      const previousId = 'previousTypeId' in data ? data.previousTypeId : null;
+      const previous = previousId
+        ? await this.read('task_types', previousId)
+        : null;
+      return {
+        ...result,
+        detail: {
+          key,
+          params: {
+            taskName: result.target.label,
+            projectName: truncateLabel(project.name),
+            typeName: current?.name ? truncateLabel(current.name) : null,
+            previousTypeName: previous?.name
+              ? truncateLabel(previous.name)
+              : null,
+          },
+        },
+      };
+    }
     return block('project', data.projectId, project.name);
   }
 }
