@@ -1,5 +1,6 @@
 import { Project, type ProjectState } from '../../../domain/project/project';
 import { Task, type TaskState } from '../../../domain/task/task';
+import type { CatalogType, TypeState } from '../../../domain/type/type';
 import {
   TimeEntry,
   Timesheet,
@@ -59,6 +60,16 @@ export const TaskMapper = {
   toDomain: (document: object): Task =>
     Task.reconstitute(fromDocument<TaskState>(document)),
   toPersistence: (task: Task) => toDocument(task.toSnapshot()),
+};
+export const TypeMapper = {
+  toDomain: (
+    document: object,
+    aggregate: new (state: TypeState) => CatalogType,
+  ): CatalogType => {
+    const { usageSeq: _usageSeq, ...rest } = document as { usageSeq?: number };
+    return new aggregate(fromDocument<TypeState>(rest));
+  },
+  toPersistence: (type: CatalogType) => toDocument(type.toSnapshot()),
 };
 export type EntryRow = Omit<TimeEntryState, 'id'> & { _id: string };
 export type SheetRow = Omit<TimesheetState, 'id'> & {

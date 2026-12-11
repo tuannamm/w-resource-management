@@ -90,11 +90,14 @@ import {
   LIST_VIEW_PROJECTOR,
   PROJECT_LIST_VIEW_READER,
   PROJECT_REPOSITORY,
+  PROJECT_TYPE_REPOSITORY,
   RESOURCE_CLOCK,
   RESOURCE_IDS,
   TASK_LIST_VIEW_READER,
   TASK_REPOSITORY,
+  TASK_TYPE_REPOSITORY,
 } from '../../bootstrap/tokens';
+import type { TypeRepository } from '../../application/ports/type.ports';
 @QueryHandler(ListProjectsQuery)
 export class NestListProjectsHandler extends ListProjectsHandler {
   constructor(
@@ -120,8 +123,9 @@ export class NestCreateProjectHandler extends CreateProjectHandler {
     @Optional()
     @Inject(AUTHORIZATION_CHECKER)
     authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
+    @Inject(PROJECT_TYPE_REPOSITORY) types: TypeRepository,
   ) {
-    super(projects, clock, ids, uow, listViews, authz);
+    super(projects, clock, ids, uow, listViews, authz, types);
   }
 }
 @CommandHandler(UpdateProjectCommand)
@@ -131,8 +135,9 @@ export class NestUpdateProjectHandler extends UpdateProjectHandler {
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
     @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
+    @Inject(PROJECT_TYPE_REPOSITORY) types: TypeRepository,
   ) {
-    super(projects, clock, uow, listViews);
+    super(projects, clock, uow, listViews, types);
   }
 }
 @CommandHandler(ArchiveProjectCommand)
@@ -280,6 +285,7 @@ export class NestCreateTaskHandler extends CreateTaskHandler {
     uow: UnitOfWork,
     eventBus: EventBus,
     @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
+    @Inject(TASK_TYPE_REPOSITORY) types: TypeRepository,
   ) {
     super(
       projects,
@@ -293,6 +299,7 @@ export class NestCreateTaskHandler extends CreateTaskHandler {
         },
       },
       listViews,
+      types,
     );
   }
 }
@@ -304,8 +311,9 @@ export class NestUpdateTaskHandler extends UpdateTaskHandler {
     @Inject(RESOURCE_CLOCK) clock: Clock,
     uow: UnitOfWork,
     @Inject(LIST_VIEW_PROJECTOR) listViews: ListViewProjector,
+    @Inject(TASK_TYPE_REPOSITORY) types: TypeRepository,
   ) {
-    super(projects, tasks, clock, uow, listViews);
+    super(projects, tasks, clock, uow, listViews, types);
   }
 }
 @CommandHandler(ChangeTaskStatusCommand)

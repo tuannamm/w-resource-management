@@ -68,6 +68,9 @@ export class ProjectPersistenceEntity {
   writeLockSeq!: number;
 
   @Field({ type: String })
+  typeId!: string;
+
+  @Field({ type: String })
   managerId!: string;
 
   @Field({ type: Number, min: 0 })

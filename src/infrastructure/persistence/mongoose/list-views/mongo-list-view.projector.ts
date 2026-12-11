@@ -5,6 +5,7 @@ import type {
   ListViewProjector,
   OpenTasksReassignedProjectionInput,
   TaskApprovalDecisionProjectionInput,
+  TypeChangedProjectionInput,
   UserProfileUpdatedProjectionInput,
 } from '../../../../application/ports/list-views.ports';
 import {
@@ -17,6 +18,7 @@ import type { UserLabelReaderPort } from '../../../../application/time-tracking/
 import type { Project } from '../../../../domain/project/project';
 import type { Task } from '../../../../domain/task/task';
 import type { TaskStatus } from '../../../../domain/task/task-status';
+import type { TypeKind } from '../../../../domain/type/type';
 import {
   getProjectListViewModel,
   getTaskListViewModel,
@@ -47,6 +49,7 @@ function clampDecrementExpr(path: string) {
 }
 
 export class MongoListViewProjector implements ListViewProjector {
+  private readonly db: NonNullable<Connection['db']>;
   private readonly projectViews: Model<any>;
   private readonly taskViews: Model<any>;
   private readonly projectsCollection: ReturnType<
@@ -58,9 +61,56 @@ export class MongoListViewProjector implements ListViewProjector {
     private readonly uow: Pick<UnitOfWork, 'currentSession'>,
     private readonly userLabels: Pick<UserLabelReaderPort, 'readLabelSnapshot'>,
   ) {
+    this.db = connection.db!;
     this.projectViews = getProjectListViewModel(connection);
     this.taskViews = getTaskListViewModel(connection);
     this.projectsCollection = connection.db?.collection('projects') ?? null;
+  }
+
+  /** `typeId` and the snapshot the list rows show for it. */
+  private async typeFields(kind: TypeKind, typeId: string | undefined) {
+    const row = typeId
+      ? await this.db
+          .collection<{ _id: string } & Record<string, unknown>>(
+            `${kind}_types`,
+          )
+          .findOne({ _id: typeId }, this.sessionOptions())
+      : null;
+    return {
+      typeId: typeId ?? null,
+      type: row
+        ? {
+            code: row.code,
+            name: row.name,
+            color: row.color,
+            icon: row.icon,
+            active: row.active,
+            version: row.version,
+          }
+        : null,
+    };
+  }
+
+  async onTypeChanged({
+    kind,
+    typeId,
+    entityVersion,
+    code,
+    name,
+    color,
+    icon,
+    active,
+  }: TypeChangedProjectionInput): Promise<void> {
+    const views = kind === 'project' ? this.projectViews : this.taskViews;
+    await views.collection.updateMany(
+      { typeId, 'type.version': { $lt: entityVersion } },
+      {
+        $set: {
+          type: { code, name, color, icon, active, version: entityVersion },
+        },
+      },
+      this.sessionOptions(),
+    );
   }
 
   private sessionOptions(): { session: ClientSession } | undefined {
@@ -83,9 +133,12 @@ export class MongoListViewProjector implements ListViewProjector {
     const manager = await this.userLabels.readLabelSnapshot(project.managerId);
     const record = buildProjectListViewRecord(project, manager.label);
     await this.projectViews.collection.insertOne(
-      toProjectListViewDocument(record, {
-        managerNameVersion: manager.profileVersion,
-      }) as any,
+      {
+        ...toProjectListViewDocument(record, {
+          managerNameVersion: manager.profileVersion,
+        }),
+        ...(await this.typeFields('project', project.typeId)),
+      } as any,
       this.sessionOptions(),
     );
   }
@@ -96,11 +149,14 @@ export class MongoListViewProjector implements ListViewProjector {
   ): Promise<void> {
     const activityAt = toDateValue(project.updatedAt);
     const sessionOpt = this.sessionOptions();
+    const type = await this.typeFields('project', project.typeId);
     const res = await this.projectViews.collection.updateOne(
       { _id: project.id as any, sourceVersion: { $lt: project.version } },
       [
         {
           $set: {
+            typeId: type.typeId,
+            type: { $literal: type.type },
             name: project.name,
             sourceVersion: project.version,
             lastActivityAt: maxDateExpr('lastActivityAt', activityAt),
@@ -234,9 +290,12 @@ export class MongoListViewProjector implements ListViewProjector {
     const record = buildTaskListViewRecord(task, project, assignee.label, null);
     const sessionOpt = this.sessionOptions();
     await this.taskViews.collection.insertOne(
-      toTaskListViewDocument(record, {
-        assigneeNameVersion: assignee.profileVersion,
-      }) as any,
+      {
+        ...toTaskListViewDocument(record, {
+          assigneeNameVersion: assignee.profileVersion,
+        }),
+        ...(await this.typeFields('task', task.typeId)),
+      } as any,
       sessionOpt,
     );
     const activityAt = toDateValue(task.updatedAt);
@@ -262,6 +321,7 @@ export class MongoListViewProjector implements ListViewProjector {
       { _id: task.id as any, sourceVersion: { $lt: task.version } },
       {
         $set: {
+          ...(await this.typeFields('task', task.typeId)),
           title: task.title,
           priority: task.priority,
           dueDate: task.dueDate ?? null,

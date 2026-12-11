@@ -205,5 +205,6 @@ it('commits one review event and one approval command and does not add another o
     taskTitle: 'Complete atomically',
     projectName: 'Rollback',
     managerId: actor.userId,
+    typeId: null,
   });
 });

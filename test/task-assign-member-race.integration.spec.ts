@@ -1,3 +1,4 @@
+import { TASK_TYPE_ID } from './helpers/types';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
@@ -409,6 +410,7 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
 
     const pendingCreate = createHandler.execute(
       new CreateTaskCommand(pm, projectId, {
+        typeId: TASK_TYPE_ID,
         title: 'Should not assign removed member',
         assigneeId: memberId,
       }),

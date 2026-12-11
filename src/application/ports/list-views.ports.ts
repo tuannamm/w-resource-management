@@ -1,6 +1,7 @@
 import type { Project } from '../../domain/project/project';
 import type { Task, TaskPriority } from '../../domain/task/task';
 import type { TaskStatus } from '../../domain/task/task-status';
+import type { TypeKind } from '../../domain/type/type';
 import type {
   ProjectListViewRecord,
   TaskListViewRecord,
@@ -10,6 +11,7 @@ import type { Page, PageRequest } from './resource.ports';
 export interface ProjectListViewFilter extends PageRequest {
   participantId?: string;
   status?: Project['status'];
+  typeId?: string;
   search?: string;
 }
 
@@ -22,6 +24,7 @@ export interface TaskListViewFilter extends PageRequest {
   status?: TaskStatus;
   assigneeId?: string;
   priority?: TaskPriority;
+  typeId?: string;
   search?: string;
 }
 
@@ -61,7 +64,19 @@ export interface UserProfileUpdatedProjectionInput {
   profileVersion: number;
 }
 
+export interface TypeChangedProjectionInput {
+  kind: TypeKind;
+  typeId: string;
+  code: string;
+  name: string;
+  color: string;
+  icon: string;
+  active: boolean;
+  entityVersion: number;
+}
+
 export interface ListViewProjector {
+  onTypeChanged(input: TypeChangedProjectionInput): Promise<void>;
   onProjectCreated(project: Project): Promise<void>;
   onProjectUpdated(project: Project, previousName: string): Promise<void>;
   onProjectStatusChanged(project: Project): Promise<void>;
@@ -90,6 +105,7 @@ export interface ListViewProjector {
 const noop = async (): Promise<void> => undefined;
 
 export const noopListViewProjector: ListViewProjector = {
+  onTypeChanged: noop,
   onProjectCreated: noop,
   onProjectUpdated: noop,
   onProjectStatusChanged: noop,

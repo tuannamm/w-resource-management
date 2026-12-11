@@ -61,6 +61,7 @@ export class MongoProjectListViewRepository implements ProjectListViewReader {
       : {};
     const userFilter: Record<string, unknown> = {
       ...(filter.status ? { status: filter.status } : {}),
+      ...(filter.typeId ? { typeId: filter.typeId } : {}),
       ...(filter.search
         ? {
             $or: [
@@ -117,9 +118,10 @@ export class MongoTaskListViewRepository implements TaskListViewReader {
 
   async list(filter: TaskListViewFilter): Promise<Page<TaskListViewRecord>> {
     const baseScope: Record<string, unknown> = {};
-    const userFilter: Record<string, unknown> = filter.status
-      ? { status: filter.status }
-      : {};
+    const userFilter: Record<string, unknown> = {
+      ...(filter.status ? { status: filter.status } : {}),
+      ...(filter.typeId ? { typeId: filter.typeId } : {}),
+    };
     let routeScope: Record<string, unknown>;
 
     if ('projectId' in filter.scope) {

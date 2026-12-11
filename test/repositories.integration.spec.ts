@@ -202,12 +202,13 @@ test('project_list_view passes assertIndexedList across all shapes/sorts, handle
   }
   await connection
     .db!.collection(PROJECT_LIST_VIEW_COLLECTION)
-    .insertMany(docs as any[]);
+    .insertMany(docs.map((doc) => ({ ...doc, typeId: 'type-a' })) as any[]);
 
   await assertIndexedList(projectViews.getModel(), projectListSpec, {
     sampleFilters: {
       status: 'active',
       participantIds: 'user-a',
+      typeId: 'type-a',
     },
     limit: 4,
   });
@@ -352,7 +353,9 @@ test('task_list_view passes assertIndexedList across all shapes/sorts, excludes 
   }
   await connection
     .db!.collection(TASK_LIST_VIEW_COLLECTION)
-    .insertMany(viewDocs as any[]);
+    .insertMany(
+      viewDocs.map((doc) => ({ ...doc, typeId: 'type-a' })) as any[],
+    );
 
   const taskIndexes = await taskViews.getModel().collection.indexes();
   const indexKeys = taskIndexes.map((idx) => Object.keys(idx.key ?? {}));
@@ -379,6 +382,7 @@ test('task_list_view passes assertIndexedList across all shapes/sorts, excludes 
       status: 'todo',
       assigneeId: 'user-a',
       priority: 'medium',
+      typeId: 'type-a',
     },
     limit: 4,
   });

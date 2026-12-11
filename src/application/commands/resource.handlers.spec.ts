@@ -935,6 +935,7 @@ describe('resource use-case handlers', () => {
     expect(managerChangedEvents).toEqual([
       {
         projectId: p.id,
+        typeId: null,
         projectName: 'Project',
         previousManagerId: 'pm-1',
         managerId: 'pm-2',
@@ -1039,6 +1040,7 @@ describe('resource use-case handlers', () => {
         taskId: assignedAtCreate.id,
         projectId: p.id,
         taskTitle: 'Assigned at create',
+        typeId: null,
         projectName: 'Assign Project',
         assigneeId: 'mem-1',
         status: 'todo',
@@ -1083,6 +1085,7 @@ describe('resource use-case handlers', () => {
       taskId: unassigned.id,
       projectId: p.id,
       taskTitle: 'Unassigned task',
+      typeId: null,
       projectName: 'Assign Project',
       assigneeId: 'mem-1',
       status: 'todo',
@@ -1106,6 +1109,7 @@ describe('resource use-case handlers', () => {
       taskId: unassigned.id,
       projectId: p.id,
       taskTitle: 'Unassigned task',
+      typeId: null,
       projectName: 'Assign Project',
       assigneeId: 'mem-2',
       previousAssigneeId: 'mem-1',
@@ -1151,6 +1155,7 @@ describe('resource use-case handlers', () => {
     expect(projectMemberAddedEvents).toEqual([
       {
         projectId: p.id,
+        typeId: null,
         projectName: 'Member Project',
         userId: 'mem-1',
         key: 'MB',
@@ -1192,6 +1197,7 @@ describe('resource use-case handlers', () => {
     expect(projectMemberAddedEvents).toHaveLength(2);
     expect(projectMemberAddedEvents[1]).toEqual({
       projectId: p.id,
+      typeId: null,
       projectName: 'Member Project',
       userId: 'mem-1',
       key: 'MB',

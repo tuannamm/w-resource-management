@@ -5,6 +5,7 @@ export interface TransactionRunner {
 }
 
 export interface TaskCompletedData {
+  typeId: string | null;
   taskTitle: string;
   projectName: string;
   taskId: string;
@@ -18,6 +19,7 @@ export interface TaskCompletionPublisher {
 }
 
 export interface TaskReviewRequestedPayload {
+  typeId: string | null;
   taskId: string;
   projectId: string;
   taskTitle: string;
@@ -60,6 +62,7 @@ export interface TimesheetSubmittedPublisher {
 }
 
 export interface TaskAssignedPayload {
+  typeId: string | null;
   taskId: string;
   projectId: string;
   taskTitle: string;

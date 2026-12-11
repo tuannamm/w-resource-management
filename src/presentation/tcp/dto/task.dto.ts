@@ -20,6 +20,7 @@ import {
 import { taskListSpec } from '../../../bootstrap/list-specs';
 import { priorities, statuses } from './constants';
 export class TaskCreateDto {
+  @IsUUID('4') typeId: string;
   @IsString() @MinLength(1) @MaxLength(200) title: string;
   @optional() @IsString() @MaxLength(2000) description?: string;
   @optional() @IsIn(priorities) priority?: (typeof priorities)[number];
@@ -35,6 +36,7 @@ export class TaskCreateDto {
   labels?: string[];
 }
 export class TaskPatchDto {
+  @optional() @IsUUID('4') typeId?: string;
   @optional() @IsString() @MinLength(1) @MaxLength(200) title?: string;
   @optional() @IsString() @MaxLength(2000) description?: string;
   @optional() @IsIn(priorities) priority?: (typeof priorities)[number];
@@ -61,8 +63,10 @@ export class TaskQueryDto extends CursorPageQuery(taskListSpec) {
   @optional() @IsIn(statuses) status?: (typeof statuses)[number];
   @optional() @IsUUID('4') assigneeId?: string;
   @optional() @IsIn(priorities) priority?: (typeof priorities)[number];
+  @optional() @IsUUID('4') typeId?: string;
   @optional() @IsString() search?: string;
 }
 export class MyTaskQueryDto extends CursorPageQuery(taskListSpec) {
+  @optional() @IsUUID('4') typeId?: string;
   @optional() @IsIn(statuses) status?: (typeof statuses)[number];
 }

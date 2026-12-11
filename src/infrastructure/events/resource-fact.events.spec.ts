@@ -70,6 +70,7 @@ const entry = (extra: object = {}) =>
 
 const row = {
   projectId: 'p1',
+  typeId: null,
   projectName: 'Platform',
   key: 'PM',
   status: 'active' as const,
@@ -82,6 +83,7 @@ const row = {
 const taskData = {
   taskId: 't1',
   projectId: 'p1',
+  typeId: null,
   status: 'todo' as const,
   assigneeId: null,
   entityVersion: 2,
@@ -107,6 +109,15 @@ const sheet = {
   weekStart: '2026-11-30',
   entityVersion: 2,
 };
+const catalogType = {
+  typeId: 'ty1',
+  code: 'BUG',
+  name: 'Bug',
+  color: 'err',
+  icon: 'alert',
+  active: true,
+  entityVersion: 2,
+};
 const PAYLOADS: { [K in ResourceFactKey]: ResourceFactData[K] } = {
   'project.created': row,
   'project.updated': row,
@@ -125,6 +136,15 @@ const PAYLOADS: { [K in ResourceFactKey]: ResourceFactData[K] } = {
   'task.status_changed': { ...taskData, from: 'todo', to: 'in_progress' },
   'task.assignee_changed': { ...taskData, previousAssigneeId: 'u1' },
   'task.deleted': taskData,
+  'task.type_changed': { ...taskData, typeId: 'ty2', previousTypeId: 'ty1' },
+  'project_type.created': catalogType,
+  'project_type.updated': catalogType,
+  'project_type.activated': catalogType,
+  'project_type.deactivated': { ...catalogType, active: false },
+  'task_type.created': catalogType,
+  'task_type.updated': catalogType,
+  'task_type.activated': catalogType,
+  'task_type.deactivated': { ...catalogType, active: false },
   'time_entry.created': entryData,
   'time_entry.updated': {
     ...entryData,
@@ -168,7 +188,8 @@ it.each(Object.keys(PAYLOADS) as ResourceFactKey[])(
       validate(plainToInstance(RESOURCE_FACT_DATA[key], data), options);
     expect(await check(PAYLOADS[key])).toEqual([]);
     expect(await check({ ...PAYLOADS[key], extra: 1 })).toHaveLength(1);
-    expect(await check({ ...PAYLOADS[key], projectId: '' })).toHaveLength(1);
+    const id = 'projectId' in PAYLOADS[key] ? 'projectId' : 'typeId';
+    expect(await check({ ...PAYLOADS[key], [id]: '' })).toHaveLength(1);
   },
 );
 

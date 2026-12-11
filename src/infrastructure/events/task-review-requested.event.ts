@@ -1,8 +1,10 @@
 import { BaseEvent, IntegrationEvent } from '@lib-infrastructure/events';
-import { IsString, IsUUID, Matches, MaxLength } from 'class-validator';
+import {
+  IsOptional, IsString, IsUUID, Matches, MaxLength } from 'class-validator';
 import type { TaskReviewRequestedPayload } from '../../application/ports/task-completion.ports';
 
 export class TaskReviewRequestedData implements TaskReviewRequestedPayload {
+  @IsOptional() @IsString() typeId!: string | null;
   @IsUUID('4') taskId!: string;
   @IsUUID('4') projectId!: string;
   @IsString() @Matches(/\S/) @MaxLength(200) taskTitle!: string;

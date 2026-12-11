@@ -2,6 +2,7 @@ import type { TaskPriority } from '../domain/task/task';
 export interface ProjectCreate {
   key: string;
   name: string;
+  typeId: string;
   managerId: string;
   description?: string;
   startDate?: string;
@@ -10,6 +11,7 @@ export interface ProjectCreate {
   budgetHours?: number;
 }
 export interface ProjectPatch {
+  typeId?: string;
   name?: string;
   description?: string;
   startDate?: string;
@@ -17,6 +19,7 @@ export interface ProjectPatch {
   version?: number;
 }
 export interface TaskCreate {
+  typeId: string;
   title: string;
   description?: string;
   priority?: TaskPriority;
@@ -26,6 +29,7 @@ export interface TaskCreate {
   labels?: string[];
 }
 export interface TaskPatch {
+  typeId?: string;
   title?: string;
   description?: string;
   priority?: TaskPriority;

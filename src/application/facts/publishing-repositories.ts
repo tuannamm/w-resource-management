@@ -10,6 +10,8 @@ import type {
   ProjectRepository,
   TaskRepository,
 } from '../ports/resource.ports';
+import type { TypeRepository } from '../ports/type.ports';
+import type { TypeKind } from '../../domain/type/type';
 import type {
   BudgetRepository,
   TimeTrackingRepository,
@@ -18,6 +20,7 @@ import {
   projectRow,
   taskRow,
   timeEntryFact,
+  typeFact,
   type BudgetFact,
   type ResourceFacts,
 } from './resource-facts';
@@ -78,6 +81,11 @@ export function publishingTasks<
       const saved = await inner.save(task, expectedVersion);
       if (!saved || !before) return saved;
       const row = taskRow(task);
+      if (!task.deletedAt && before.typeId !== task.typeId)
+        await facts.publish('task.type_changed', {
+          ...row,
+          previousTypeId: before.typeId ?? null,
+        });
       if (task.deletedAt) await facts.publish('task.deleted', row);
       else if (before.status !== task.status)
         await facts.publish('task.status_changed', {
@@ -109,6 +117,32 @@ export function publishingTasks<
           entityVersion: task.version + 1,
         });
       return count;
+    },
+  } as Partial<T>);
+}
+
+export function publishingTypes<T extends TypeRepository>(
+  inner: T,
+  kind: TypeKind,
+  facts: ResourceFacts,
+): T {
+  return override<T>(inner, {
+    create: async (type) => {
+      await inner.create(type);
+      await facts.publish(`${kind}_type.created`, typeFact(type));
+    },
+    save: async (type, expectedVersion) => {
+      const before = await inner.find(type.id);
+      const saved = await inner.save(type, expectedVersion);
+      if (!saved || !before) return saved;
+      const action =
+        before.active === type.active
+          ? 'updated'
+          : type.active
+            ? 'activated'
+            : 'deactivated';
+      await facts.publish(`${kind}_type.${action}`, typeFact(type));
+      return saved;
     },
   } as Partial<T>);
 }

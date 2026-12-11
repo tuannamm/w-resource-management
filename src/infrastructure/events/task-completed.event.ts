@@ -1,5 +1,6 @@
 import { BaseEvent, IntegrationEvent } from '@lib-infrastructure/events';
 import {
+  IsOptional,
   IsISO8601,
   IsUUID,
   IsString,
@@ -9,6 +10,7 @@ import {
 import type { TaskCompletedData as CompletionData } from '../../application/ports/task-completion.ports';
 
 export class TaskCompletedData implements CompletionData {
+  @IsOptional() @IsString() typeId!: string | null;
   @IsString() @Matches(/\S/) @MaxLength(200) taskTitle!: string;
   @IsString() @Matches(/\S/) @MaxLength(200) projectName!: string;
   @IsUUID('4') taskId!: string;

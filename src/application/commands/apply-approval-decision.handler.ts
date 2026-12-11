@@ -215,6 +215,7 @@ export class ApplyApprovalDecisionHandler {
       });
       await this.taskCompletionEvents.publish({
         taskId: task.id,
+        typeId: task.typeId ?? null,
         projectId: task.projectId,
         taskTitle: task.title,
         projectName: project.name,

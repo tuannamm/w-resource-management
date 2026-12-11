@@ -1,4 +1,5 @@
-import { Controller, UseFilters } from '@nestjs/common';
+import { TypeEmbedInterceptor } from './type-embed.interceptor';
+import { UseInterceptors, Controller, UseFilters } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import {
@@ -27,6 +28,7 @@ import { DEFAULT_BUDGET_CHECK_CALLER } from './time-tracking/time-tracking.contr
 
 @Controller()
 @UseFilters(ResourceErrorFilter)
+@UseInterceptors(TypeEmbedInterceptor)
 export class ProjectReviewController {
   constructor(
     private readonly submissions: ProjectSubmissionHandler,

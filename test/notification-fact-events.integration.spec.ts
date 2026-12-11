@@ -1,3 +1,4 @@
+import { TASK_TYPE_ID } from './helpers/types';
 import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -156,7 +157,11 @@ it('commits task + task.assigned together on create and assign, skips non-emitti
         new CreateTaskCommand(
           manager,
           projectId,
-          { title: 'Build notifications', assigneeId: member1Id },
+          {
+            typeId: TASK_TYPE_ID,
+            title: 'Build notifications',
+            assigneeId: member1Id,
+          },
           'create-key-1',
         ),
       ),
@@ -198,12 +203,19 @@ it('commits task + task.assigned together on create and assign, skips non-emitti
     new CreateTaskCommand(
       manager,
       projectId,
-      { title: 'Build notifications', assigneeId: member1Id },
+      {
+        typeId: TASK_TYPE_ID,
+        title: 'Build notifications',
+        assigneeId: member1Id,
+      },
       'create-key-1',
     ),
   );
   const unassigned = await createTaskHandler.execute(
-    new CreateTaskCommand(manager, projectId, { title: 'Unassigned task' }),
+    new CreateTaskCommand(manager, projectId, {
+      typeId: TASK_TYPE_ID,
+      title: 'Unassigned task',
+    }),
   );
   expect(
     await connection
@@ -259,6 +271,7 @@ it('commits task + task.assigned together on create and assign, skips non-emitti
     (row) => row.envelope.data.assigneeId === member2Id,
   )!;
   expect(reassignRow.envelope.data).toEqual({
+    typeId: TASK_TYPE_ID,
     status: 'todo',
     entityVersion: 3,
     taskId: unassigned.id,
@@ -287,6 +300,7 @@ it('commits task + task.assigned together on create and assign, skips non-emitti
     uow.run(async () => {
       const rolledBack = await createTaskHandler.execute(
         new CreateTaskCommand(manager, projectId, {
+          typeId: TASK_TYPE_ID,
           title: 'Rollback created task',
           assigneeId: member1Id,
         }),

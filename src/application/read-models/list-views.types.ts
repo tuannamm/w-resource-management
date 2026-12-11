@@ -1,6 +1,7 @@
 import type { Project } from '../../domain/project/project';
 import type { TaskPriority } from '../../domain/task/task';
 import type { TaskStatus } from '../../domain/task/task-status';
+import type { TypeSummary } from '../../domain/type/type';
 
 export interface ProjectTaskCounts {
   todo: number;
@@ -10,6 +11,7 @@ export interface ProjectTaskCounts {
 }
 
 export interface ProjectListViewRecord {
+  type?: TypeSummary | null;
   id: string;
   name: string;
   key: string;
@@ -35,6 +37,7 @@ export interface ProjectListViewRecord {
 }
 
 export interface ProjectListItem {
+  type: TypeSummary | null;
   id: string;
   name: string;
   key: string;
@@ -71,6 +74,7 @@ export interface TaskApprovalRecord extends TaskApprovalView {
 }
 
 export interface TaskListViewRecord {
+  type?: TypeSummary | null;
   id: string;
   projectId: string;
   projectKey: string;
@@ -92,6 +96,7 @@ export interface TaskListViewRecord {
 }
 
 export interface TaskListItem {
+  type: TypeSummary | null;
   id: string;
   projectId: string;
   projectKey: string;

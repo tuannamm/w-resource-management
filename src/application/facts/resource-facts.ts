@@ -1,6 +1,7 @@
 import type { Project, ProjectStatus } from '../../domain/project/project';
 import type { Task } from '../../domain/task/task';
 import type { TaskStatus } from '../../domain/task/task-status';
+import type { CatalogType, TypeKind } from '../../domain/type/type';
 import type {
   TimeEntry,
   TimesheetStatus,
@@ -9,6 +10,7 @@ import type {
 /** Full project row, so a consumer can apply any project fact by version alone. */
 export interface ProjectRow {
   projectId: string;
+  typeId: string | null;
   projectName: string;
   key: string;
   status: ProjectStatus;
@@ -21,6 +23,7 @@ export interface ProjectRow {
 export function projectRow(project: Project): ProjectRow {
   return {
     projectId: project.id,
+    typeId: project.typeId ?? null,
     projectName: project.name,
     key: project.key,
     status: project.status,
@@ -35,6 +38,7 @@ export function projectRow(project: Project): ProjectRow {
 export interface TaskRow {
   taskId: string;
   projectId: string;
+  typeId: string | null;
   status: TaskStatus;
   assigneeId: string | null;
   entityVersion: number;
@@ -43,6 +47,7 @@ export function taskRow(task: Task): TaskRow {
   return {
     taskId: task.id,
     projectId: task.projectId,
+    typeId: task.typeId ?? null,
     status: task.status,
     assigneeId: task.assigneeId,
     entityVersion: task.version,
@@ -101,7 +106,35 @@ export interface TimesheetDecisionFact {
   entityVersion: number;
 }
 
-export interface ResourceFactData {
+/** Full catalog row; `entityVersion` is the type's own version. */
+export interface TypeFact {
+  typeId: string;
+  code: string;
+  name: string;
+  color: string;
+  icon: string;
+  active: boolean;
+  entityVersion: number;
+}
+export function typeFact(type: CatalogType): TypeFact {
+  return {
+    typeId: type.id,
+    code: type.code,
+    name: type.name,
+    color: type.color,
+    icon: type.icon,
+    active: type.active,
+    entityVersion: type.version,
+  };
+}
+
+export type TypeFactKey = `${TypeKind}_type.${
+  | 'created'
+  | 'updated'
+  | 'activated'
+  | 'deactivated'}`;
+
+export interface ResourceFactData extends Record<TypeFactKey, TypeFact> {
   'project.created': ProjectRow;
   'project.updated': ProjectRow;
   'project.archived': ProjectRow;
@@ -113,6 +146,7 @@ export interface ResourceFactData {
   'task.status_changed': TaskRow & { from: TaskStatus; to: TaskStatus };
   'task.assignee_changed': TaskRow & { previousAssigneeId: string | null };
   'task.deleted': TaskRow;
+  'task.type_changed': TaskRow & { previousTypeId: string | null };
   'time_entry.created': TimeEntryFact;
   'time_entry.updated': TimeEntryFact;
   'time_entry.deleted': TimeEntryFact;

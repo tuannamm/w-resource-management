@@ -13,7 +13,7 @@ export class ListTasksQuery {
 export class ListMyTasksQuery {
   constructor(
     readonly actor: Actor,
-    readonly filter: PageRequest & { status?: TaskStatus },
+    readonly filter: PageRequest & { status?: TaskStatus; typeId?: string },
   ) {}
 }
 

@@ -33,6 +33,7 @@ export class ProjectSubmittedData implements ProjectReviewFact {
 }
 /** The decision events also carry the full project row (see ProjectRowData). */
 export class ProjectReviewRowData extends ProjectSubmittedData {
+  @IsOptional() @IsString() typeId!: string | null;
   @IsString() @Matches(/\S/) key!: string;
   @IsString() @Matches(/\S/) status!: string;
   @IsArray() @IsString({ each: true }) memberIds!: string[];

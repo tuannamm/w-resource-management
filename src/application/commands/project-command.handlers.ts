@@ -13,6 +13,7 @@ import type {
   IdGenerator,
   ProjectRepository,
 } from '../ports/resource.ports';
+import { anyTypeUsable, type TypeUsage } from '../ports/type.ports';
 import type {
   ProjectManagerChangedPublisher,
   TransactionRunner,
@@ -27,6 +28,7 @@ import {
   requireNotSeniorManager,
   requireUnusedOrLive,
   saveProject,
+  useType,
 } from '../resource-support';
 import { projectView } from '../resource-view';
 import { projectRow } from '../facts/resource-facts';
@@ -47,6 +49,7 @@ export class CreateProjectHandler {
     private readonly uow: TransactionRunner,
     private readonly listViews: ListViewProjector = noopListViewProjector,
     private readonly authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
+    private readonly types: TypeUsage = anyTypeUsable,
   ) {}
   async execute({ actor, input, idempotencyKey }: CreateProjectCommand) {
     if (idempotencyKey) {
@@ -67,6 +70,7 @@ export class CreateProjectHandler {
     }
     try {
       return await this.uow.run(async () => {
+        await useType(this.types, input.typeId);
         const now = this.clock.now();
         const project = Project.create({
           ...fields,
@@ -110,6 +114,7 @@ export class UpdateProjectHandler {
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
     private readonly listViews: ListViewProjector = noopListViewProjector,
+    private readonly types: TypeUsage = anyTypeUsable,
   ) {}
   async execute({ actor, id, input }: UpdateProjectCommand) {
     return this.uow.run(async () => {
@@ -123,6 +128,8 @@ export class UpdateProjectHandler {
         patch.startDate ?? project.startDate,
         patch.endDate ?? project.endDate,
       );
+      if (patch.typeId && patch.typeId !== project.typeId)
+        await useType(this.types, patch.typeId);
       project.update(patch);
       await saveProject(this.projects, this.clock, project, version);
       await this.listViews.onProjectUpdated(project, previousName);

@@ -59,6 +59,7 @@ it('publishes TaskReviewRequestedEvent through CQRS while UnitOfWork is active',
         taskId,
         projectId,
         taskTitle: 'Task title',
+        typeId: null,
         projectName: 'Project name',
         managerId,
       });
@@ -143,6 +144,7 @@ it('publishes ProjectManagerChangedEvent through CQRS while UnitOfWork is active
       expect(event).toBeInstanceOf(ProjectManagerChangedEvent);
       expect(event.data).toEqual({
         projectId,
+        typeId: null,
         projectName: 'Project name',
         previousManagerId,
         managerId: nextManagerId,
@@ -283,6 +285,7 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
       taskId,
       projectId,
       taskTitle: 'Task title',
+      typeId: null,
       projectName: 'Project name',
       assigneeId: memberId,
       status: 'todo',
@@ -292,6 +295,7 @@ it('publishes TaskAssignedEvent through CQRS on CreateTask and AssignTask while 
       taskId,
       projectId,
       taskTitle: 'Task title',
+      typeId: null,
       projectName: 'Project name',
       assigneeId: actor.userId,
       previousAssigneeId: memberId,
@@ -326,6 +330,7 @@ it('publishes ProjectMemberAddedEvent through CQRS while UnitOfWork is active', 
       expect(event).toBeInstanceOf(ProjectMemberAddedEvent);
       expect(event.data).toEqual({
         projectId,
+        typeId: null,
         projectName: 'Project name',
         userId: memberId,
         managerId: actor.userId,

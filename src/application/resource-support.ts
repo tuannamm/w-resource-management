@@ -16,6 +16,7 @@ import type {
   ProjectRepository,
   TaskRepository,
 } from './ports/resource.ports';
+import type { TypeUsage } from './ports/type.ports';
 export const fail = (
   code: string,
   message: string,
@@ -87,6 +88,13 @@ export async function requireNotSeniorManager(
 export function requireTaskEditor(actor: Actor, project: Project, task: Task) {
   if (!canEditTask(actor, project, task))
     fail('FORBIDDEN', 'Task access denied');
+}
+
+/** Required before a project or task starts referencing a type. */
+export async function useType(types: TypeUsage, typeId: string): Promise<void> {
+  if (await types.lockActive(typeId)) return;
+  if (await types.find(typeId)) fail('TYPE_INACTIVE', 'Type is inactive');
+  fail('TYPE_NOT_FOUND', 'Type not found');
 }
 
 export function checkVersion(current: number, requested?: number) {

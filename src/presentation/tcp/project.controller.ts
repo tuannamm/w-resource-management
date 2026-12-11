@@ -1,7 +1,8 @@
+import { TypeEmbedInterceptor } from './type-embed.interceptor';
 import type { Page } from '@lib-infrastructure/pagination';
 import { ListProjectActivitiesHandler } from '../cqrs/project-activities';
 import { ListProjectActivitiesInput } from './dto/project-activities.dto';
-import { Controller, UseFilters } from '@nestjs/common';
+import { UseInterceptors, Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import {
@@ -34,6 +35,7 @@ import {
 import { ResourceErrorFilter } from './filters/resource-error.filter';
 @Controller()
 @UseFilters(ResourceErrorFilter)
+@UseInterceptors(TypeEmbedInterceptor)
 export class ProjectController {
   constructor(
     private readonly commands: CommandBus,

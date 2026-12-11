@@ -4,6 +4,7 @@ import {
 } from './list-view-persistence.entity';
 import { persistenceModel } from '../persistence-model';
 import { type Connection, type Model } from 'mongoose';
+import type { TypeSummary } from '../../../../domain/type/type';
 import type {
   ProjectListViewRecord,
   TaskListViewRecord,
@@ -28,6 +29,13 @@ export function toDateValue(value: string | Date, fallback?: Date): Date {
   }
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? (fallback ?? new Date(0)) : parsed;
+}
+
+/** The view stores `typeId` plus a versioned snapshot of that type. */
+function typeFromDocument(document: Record<string, any>): TypeSummary | null {
+  if (!document.typeId || !document.type) return null;
+  const { code, name, color, icon, active } = document.type;
+  return { id: document.typeId, code, name, color, icon, active };
 }
 
 export function toProjectListViewDocument(
@@ -79,6 +87,7 @@ export function fromProjectListViewDocument(
     lastActivityAt: toIsoString(document.lastActivityAt),
     createdAt: toIsoString(document.createdAt),
     sourceVersion: document.sourceVersion,
+    type: typeFromDocument(document),
   };
 }
 
@@ -127,6 +136,7 @@ export function fromTaskListViewDocument(
     updatedAt: toIsoString(document.updatedAt),
     createdAt: toIsoString(document.createdAt),
     sourceVersion: document.sourceVersion,
+    type: typeFromDocument(document),
   };
 }
 

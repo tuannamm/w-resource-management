@@ -40,7 +40,14 @@ export class CreateProjectInput extends ProjectCreateDto {}
 export class GetProjectInput {
   @IsUuidV4() projectId: string;
 }
-@RequireAtLeastOne('name', 'description', 'startDate', 'endDate', 'version')
+@RequireAtLeastOne(
+  'name',
+  'description',
+  'startDate',
+  'endDate',
+  'typeId',
+  'version',
+)
 export class UpdateProjectInput extends ProjectPatchDto {
   @IsUuidV4() projectId: string;
 }
@@ -67,6 +74,7 @@ export class GetTaskInput {
   'dueDate',
   'estimateMinutes',
   'labels',
+  'typeId',
   'version',
 )
 export class UpdateTaskInput extends TaskPatchDto {

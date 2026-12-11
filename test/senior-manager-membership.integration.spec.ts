@@ -1,3 +1,4 @@
+import { PROJECT_TYPE_ID, seedTypes } from './helpers/types';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import {
@@ -8,7 +9,12 @@ import { createServer as createNetServer } from 'node:net';
 import { Controller, Module, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { CommandBus } from '@nestjs/cqrs';
-import { MessagePattern, Payload, Transport, type MicroserviceOptions } from '@nestjs/microservices';
+import {
+  MessagePattern,
+  Payload,
+  Transport,
+  type MicroserviceOptions,
+} from '@nestjs/microservices';
 import { getDatabaseConnectionToken } from '@lib-infrastructure/database';
 import type { Connection } from 'mongoose';
 import { AppModule } from '../src/app.module';
@@ -36,7 +42,11 @@ describe('SM cannot join projects integration (real w-resource-management + stub
   const pm2Id = randomUUID();
   const memberId = randomUUID();
   const seniorUsers = new Set([seniorId, senior2Id]);
-  const calls: Array<{ userId: string; permission: string; callerSub?: string }> = [];
+  const calls: Array<{
+    userId: string;
+    permission: string;
+    callerSub?: string;
+  }> = [];
 
   let authzMode: 'normal' | 'fail' = 'normal';
   let authzApp: INestApplication | undefined;
@@ -92,9 +102,9 @@ describe('SM cannot join projects integration (real w-resource-management + stub
     });
     await authzApp.init();
     await authzApp.startAllMicroservices();
-    const authzPort = (authzTcp.unwrap() as { address: () => { port: number } })
-      .address()
-      .port;
+    const authzPort = (
+      authzTcp.unwrap() as { address: () => { port: number } }
+    ).address().port;
 
     const registryPort = await freePort();
     registryServer = createHttpServer((req, res) => {
@@ -159,6 +169,8 @@ describe('SM cannot join projects integration (real w-resource-management + stub
     await resourceApp.init();
 
     connection = resourceApp.get(getDatabaseConnectionToken());
+
+    await seedTypes(connection);
     commandBus = resourceApp.get(CommandBus);
   }, 60_000);
 
@@ -202,13 +214,16 @@ describe('SM cannot join projects integration (real w-resource-management + stub
     await expect(
       commandBus.execute(
         new CreateProjectCommand(smActor, {
+          typeId: PROJECT_TYPE_ID,
           key: 'SMCRE',
           name: 'Blocked Create',
           managerId: senior2Id,
         }),
       ),
     ).rejects.toMatchObject({ code: 'SENIOR_MANAGER_NOT_ALLOWED' });
-    expect(await connection.db!.collection('projects').countDocuments()).toBe(0);
+    expect(await connection.db!.collection('projects').countDocuments()).toBe(
+      0,
+    );
     expect(calls[calls.length - 1]).toEqual({
       userId: senior2Id,
       permission: 'approvals:decide',
@@ -218,6 +233,7 @@ describe('SM cannot join projects integration (real w-resource-management + stub
     // 2. SM acts to create project with non-SM manager, add non-SM member, change PM -> succeeds
     const created = await commandBus.execute(
       new CreateProjectCommand(smActor, {
+        typeId: PROJECT_TYPE_ID,
         key: 'SMJOIN',
         name: 'Allowed Project',
         managerId: pmId,
@@ -236,8 +252,8 @@ describe('SM cannot join projects integration (real w-resource-management + stub
     expect(changed.managerId).toBe(pm2Id);
 
     // 3. Adding SM as member or setting SM as PM -> rejected with SENIOR_MANAGER_NOT_ALLOWED, zero DB change
-    const beforeReject = await connection.db!
-      .collection('projects')
+    const beforeReject = await connection
+      .db!.collection('projects')
       .findOne({ _id: created.id as never });
     await expect(
       commandBus.execute(
@@ -249,8 +265,8 @@ describe('SM cannot join projects integration (real w-resource-management + stub
         new SetProjectManagerCommand(smActor, created.id, senior2Id),
       ),
     ).rejects.toMatchObject({ code: 'SENIOR_MANAGER_NOT_ALLOWED' });
-    const afterReject = await connection.db!
-      .collection('projects')
+    const afterReject = await connection
+      .db!.collection('projects')
       .findOne({ _id: created.id as never });
     expect(afterReject?.version).toBe(beforeReject?.version);
 
@@ -261,6 +277,7 @@ describe('SM cannot join projects integration (real w-resource-management + stub
     await expect(
       commandBus.execute(
         new CreateProjectCommand(smActor, {
+          typeId: PROJECT_TYPE_ID,
           key: 'SMERR',
           name: 'Authz Outage',
           managerId: otherPm,
@@ -277,11 +294,13 @@ describe('SM cannot join projects integration (real w-resource-management + stub
         new SetProjectManagerCommand(smActor, created.id, otherPm),
       ),
     ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
-    expect(await connection.db!.collection('projects').countDocuments()).toBe(1);
+    expect(await connection.db!.collection('projects').countDocuments()).toBe(
+      1,
+    );
     expect(
       (
-        await connection.db!
-          .collection('projects')
+        await connection
+          .db!.collection('projects')
           .findOne({ _id: created.id as never })
       )?.version,
     ).toBe(beforeReject?.version);

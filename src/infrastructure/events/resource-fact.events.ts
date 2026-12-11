@@ -2,6 +2,7 @@ import { MAX_ACTIVITY_LABEL_LENGTH } from '@lib-infrastructure/core';
 import { BaseEvent, IntegrationEvent } from '@lib-infrastructure/events';
 import {
   IsArray,
+  IsBoolean,
   IsInt,
   IsNotEmpty,
   IsObject,
@@ -18,6 +19,7 @@ import type { ProjectStatus } from '../../domain/project/project';
 /** @IsOptional lets the contract's explicit nulls through. */
 export class ProjectRowData {
   @IsString() @IsNotEmpty() projectId!: string;
+  @IsOptional() @IsString() typeId!: string | null;
   @IsString() @IsNotEmpty() projectName!: string;
   @IsString() @IsNotEmpty() key!: string;
   @IsString() @IsNotEmpty() status!: ProjectStatus;
@@ -39,6 +41,7 @@ export class ProjectBudgetChangedData {
 }
 export class TaskRowData {
   @IsString() @IsNotEmpty() taskId!: string;
+  @IsOptional() @IsString() typeId!: string | null;
   @IsString() @IsNotEmpty() projectId!: string;
   @IsString() @IsNotEmpty() status!: string;
   @IsOptional() @IsString() assigneeId!: string | null;
@@ -50,6 +53,18 @@ export class TaskStatusChangedData extends TaskRowData {
 }
 export class TaskAssigneeChangedData extends TaskRowData {
   @IsOptional() @IsString() previousAssigneeId!: string | null;
+}
+export class TaskTypeChangedData extends TaskRowData {
+  @IsOptional() @IsString() previousTypeId!: string | null;
+}
+export class TypeFactData {
+  @IsString() @IsNotEmpty() typeId!: string;
+  @IsString() @IsNotEmpty() code!: string;
+  @IsString() @IsNotEmpty() name!: string;
+  @IsString() @IsNotEmpty() color!: string;
+  @IsString() @IsNotEmpty() icon!: string;
+  @IsBoolean() active!: boolean;
+  @IsInt() @Min(1) entityVersion!: number;
 }
 export class TimeEntryData {
   @IsString() @IsNotEmpty() entryId!: string;
@@ -91,6 +106,15 @@ export const RESOURCE_FACT_DATA: Record<ResourceFactKey, new () => object> = {
   'task.status_changed': TaskStatusChangedData,
   'task.assignee_changed': TaskAssigneeChangedData,
   'task.deleted': TaskRowData,
+  'task.type_changed': TaskTypeChangedData,
+  'project_type.created': TypeFactData,
+  'project_type.updated': TypeFactData,
+  'project_type.activated': TypeFactData,
+  'project_type.deactivated': TypeFactData,
+  'task_type.created': TypeFactData,
+  'task_type.updated': TypeFactData,
+  'task_type.activated': TypeFactData,
+  'task_type.deactivated': TypeFactData,
   'time_entry.created': TimeEntryData,
   'time_entry.updated': TimeEntryData,
   'time_entry.deleted': TimeEntryData,

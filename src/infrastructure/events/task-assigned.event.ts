@@ -1,5 +1,6 @@
 import { BaseEvent, IntegrationEvent } from '@lib-infrastructure/events';
 import {
+  IsOptional,
   IsInt,
   IsString,
   Min,
@@ -11,6 +12,7 @@ import {
 import type { TaskAssignedPayload } from '../../application/ports/task-completion.ports';
 
 export class TaskAssignedData implements TaskAssignedPayload {
+  @IsOptional() @IsString() typeId!: string | null;
   @IsUUID('4') taskId!: string;
   @IsUUID('4') projectId!: string;
   @IsString() @Matches(/\S/) @MaxLength(200) taskTitle!: string;

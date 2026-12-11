@@ -15,6 +15,7 @@ describe('resource DTO validation', () => {
         key: 'PM',
         name: 'Name',
         managerId: userId,
+        typeId: userId,
         extra: true,
       }),
     ).toThrow(
@@ -24,7 +25,19 @@ describe('resource DTO validation', () => {
       }),
     );
   });
-  it.each(['name', 'description', 'startDate', 'endDate', 'version'])(
+  it('requires a UUID v4 typeId on project and task create', () => {
+    for (const [dto, body] of [
+      [ProjectCreateDto, { key: 'PM', name: 'Name', managerId: userId }],
+      [TaskCreateDto, { title: 'Task' }],
+    ] as const)
+      for (const typeId of [undefined, null, 'x'])
+        expect(() =>
+          parse(dto, { ...body, ...(typeId === undefined ? {} : { typeId }) }),
+        ).toThrow(
+          expect.objectContaining({ details: { fields: ['typeId'] } }),
+        );
+  });
+  it.each(['name', 'description', 'startDate', 'endDate', 'typeId', 'version'])(
     'rejects null in project patch %s',
     (field) => {
       expect(() => parse(ProjectPatchDto, { [field]: null })).toThrow(
@@ -39,6 +52,7 @@ describe('resource DTO validation', () => {
     'dueDate',
     'estimateMinutes',
     'labels',
+    'typeId',
     'version',
   ])('rejects null in task patch %s', (field) => {
     expect(() => parse(TaskPatchDto, { [field]: null })).toThrow(
@@ -49,9 +63,11 @@ describe('resource DTO validation', () => {
     key: 'PM',
     name: 'Project',
     managerId: userId,
+    typeId: userId,
     startDate: '2026-02-28',
   };
   const validTask = {
+    typeId: userId,
     title: 'Task',
     estimateMinutes: 100000,
     labels: ['backend'],
@@ -94,6 +110,7 @@ describe('resource DTO validation', () => {
     expect(
       parse(ProjectCreateDto, {
         key: 'PM12345678',
+        typeId: userId,
         name: 'a'.repeat(100),
         managerId: userId,
         startDate: '2024-02-29',
@@ -107,6 +124,7 @@ describe('resource DTO validation', () => {
     expect(
       parse(TaskCreateDto, {
         title: 't'.repeat(200),
+        typeId: userId,
         estimateMinutes: 100000,
         labels: Array.from({ length: 10 }, (_, i) => `l${i}_${'x'.repeat(27)}`),
       }),

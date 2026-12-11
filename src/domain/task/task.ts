@@ -8,6 +8,8 @@ export type TaskPriority = 'low' | 'medium' | 'high' | 'urgent';
 export interface TaskState {
   id: string;
   projectId: string;
+  /** Absent only on data created before types existed. */
+  typeId?: string;
   number: number;
   title: string;
   description?: string;
@@ -32,6 +34,7 @@ export interface TaskState {
 export class Task {
   declare readonly id: string;
   declare readonly projectId: string;
+  declare readonly typeId?: string;
   declare readonly number: number;
   declare readonly title: string;
   declare readonly description?: string;
@@ -75,6 +78,7 @@ export class Task {
         | 'dueDate'
         | 'estimateMinutes'
         | 'labels'
+        | 'typeId'
       >
     >,
   ): void {

@@ -1,3 +1,4 @@
+import { PROJECT_TYPE_ID, TASK_TYPE_ID } from './helpers/types';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -386,6 +387,7 @@ beforeEach(async () => {
 async function newProject(budgetHours = 10) {
   const view = await h.createProject.execute(
     new CreateProjectCommand(admin, {
+      typeId: PROJECT_TYPE_ID,
       key: `D${randomUUID().slice(0, 6)}`,
       name: 'Dash',
       managerId: pm.userId,
@@ -401,6 +403,7 @@ const newTask = async (projectId: string, assigneeId?: string) =>
   (
     await h.createTask.execute(
       new CreateTaskCommand(pm, projectId, {
+        typeId: TASK_TYPE_ID,
         title: 'Build',
         ...(assigneeId ? { assigneeId } : {}),
       }),
@@ -435,6 +438,7 @@ it('emits one project fact per project mutation, none on rollback or conflict', 
     id = (
       await h.createProject.execute(
         new CreateProjectCommand(admin, {
+          typeId: PROJECT_TYPE_ID,
           key: 'DASH',
           name: 'Dash',
           managerId: pm.userId,
@@ -445,6 +449,7 @@ it('emits one project fact per project mutation, none on rollback or conflict', 
   });
   expect(keys(created)).toEqual(['project.created']);
   const row = {
+    typeId: PROJECT_TYPE_ID,
     projectId: id,
     projectName: 'Dash',
     key: 'DASH',
@@ -549,6 +554,7 @@ it('emits task facts for every task path including bulk reassignment and approva
     [
       'task.created',
       {
+        typeId: TASK_TYPE_ID,
         taskId,
         projectId,
         status: 'todo',
@@ -580,6 +586,7 @@ it('emits task facts for every task path including bulk reassignment and approva
     [
       'task.assignee_changed',
       {
+        typeId: TASK_TYPE_ID,
         taskId,
         projectId,
         status: 'todo',
@@ -610,6 +617,7 @@ it('emits task facts for every task path including bulk reassignment and approva
     [
       'task.status_changed',
       {
+        typeId: TASK_TYPE_ID,
         taskId,
         projectId,
         status: 'in_progress',

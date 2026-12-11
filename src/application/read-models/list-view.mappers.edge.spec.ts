@@ -114,6 +114,7 @@ describe('list-view mappers (edge cases)', () => {
       'submittedAt',
       'submittedBy',
       'taskCounts',
+      'type',
     ]);
     expect(item).not.toHaveProperty('participantIds');
     expect(item).not.toHaveProperty('sourceVersion');
@@ -140,6 +141,7 @@ describe('list-view mappers (edge cases)', () => {
       'projectName',
       'status',
       'title',
+      'type',
       'updatedAt',
     ]);
     expect(item).not.toHaveProperty('participantIds');

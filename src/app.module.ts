@@ -13,7 +13,12 @@ import {
   TaskListViewPersistenceRepository,
 } from './infrastructure/persistence/mongoose/list-views/list-view-persistence.entity';
 import { randomUUID } from 'node:crypto';
-import { Logger, Module, type DynamicModule } from '@nestjs/common';
+import {
+  Logger,
+  Module,
+  type DynamicModule,
+  type Provider,
+} from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { CqrsModule, EventBus } from '@nestjs/cqrs';
 import { HealthModule } from '@lib-infrastructure/core';
@@ -54,10 +59,14 @@ import {
   LIST_VIEW_PROJECTOR,
   PROJECT_LIST_VIEW_READER,
   PROJECT_REPOSITORY,
+  PROJECT_TYPE_CATALOG,
+  PROJECT_TYPE_REPOSITORY,
   RESOURCE_CLOCK,
   RESOURCE_IDS,
   TASK_LIST_VIEW_READER,
   TASK_REPOSITORY,
+  TASK_TYPE_CATALOG,
+  TASK_TYPE_REPOSITORY,
 } from './bootstrap/tokens';
 import {
   CreateApprovalRequestCommand,
@@ -66,7 +75,24 @@ import {
 import {
   publishingProjects,
   publishingTasks,
+  publishingTypes,
 } from './application/facts/publishing-repositories';
+import type { TypeRepository } from './application/ports/type.ports';
+import { TypeCatalogHandler } from './application/types/type-catalog.handler';
+import {
+  ProjectType,
+  TaskType,
+  type CatalogType,
+  type TypeKind,
+  type TypeState,
+} from './domain/type/type';
+import {
+  ProjectTypePersistenceRepository,
+  TaskTypePersistenceRepository,
+} from './infrastructure/persistence/mongoose/type-persistence.entity';
+import { MongoTypeRepository } from './infrastructure/persistence/mongoose/type.repository';
+import { TypeController } from './presentation/tcp/type.controller';
+import { TypeEventsController } from './presentation/events/type-events.controller';
 import { OutboxResourceFacts } from './infrastructure/events/outbox-resource-facts';
 import { DashboardSnapshotHandler } from './application/dashboard/snapshot';
 import { MongoDashboardSnapshotReader } from './infrastructure/persistence/mongoose/dashboard-snapshot.reader';
@@ -138,6 +164,43 @@ const DEFAULT_ENV = {
   USERS_ID_FIELD: 'keycloakUserId',
 } as const;
 
+function typeCatalogProviders(
+  kind: TypeKind,
+  repositoryToken: symbol,
+  catalogToken: symbol,
+  make: (state: TypeState) => CatalogType,
+): Provider[] {
+  return [
+    {
+      provide: repositoryToken,
+      inject: [getDatabaseConnectionToken(), UnitOfWork, EventBus],
+      useFactory: async (
+        connection: DatabaseConnection,
+        uow: UnitOfWork,
+        events: EventBus,
+      ) => {
+        const repository = new MongoTypeRepository(kind, connection, uow);
+        await repository.ensureIndexes();
+        return publishingTypes(
+          repository,
+          kind,
+          new OutboxResourceFacts(events, connection, uow),
+        );
+      },
+    },
+    {
+      provide: catalogToken,
+      inject: [repositoryToken, RESOURCE_CLOCK, RESOURCE_IDS, UnitOfWork],
+      useFactory: (
+        types: TypeRepository,
+        clock: ResourceClock,
+        ids: { next(): string },
+        uow: UnitOfWork,
+      ) => new TypeCatalogHandler(types, make, clock, ids, uow),
+    },
+  ];
+}
+
 @Module({})
 export class AppModule {
   static forRoot(options: AppModuleOptions = {}): DynamicModule {
@@ -199,6 +262,14 @@ export class AppModule {
             repository: TaskListViewPersistenceRepository,
             collection: 'task_list_view',
           },
+          {
+            repository: ProjectTypePersistenceRepository,
+            collection: 'project_types',
+          },
+          {
+            repository: TaskTypePersistenceRepository,
+            collection: 'task_types',
+          },
         ]),
         rabbitMQ,
         EventPublishModule.forRoot({
@@ -236,12 +307,26 @@ export class AppModule {
         ResourceController,
         ProjectController,
         TaskController,
+        TypeController,
         MemberController,
         DashboardController,
         ApprovalEventsController,
         UserEventsController,
+        TypeEventsController,
       ],
       providers: [
+        ...typeCatalogProviders(
+          'project',
+          PROJECT_TYPE_REPOSITORY,
+          PROJECT_TYPE_CATALOG,
+          (state) => new ProjectType(state),
+        ),
+        ...typeCatalogProviders(
+          'task',
+          TASK_TYPE_REPOSITORY,
+          TASK_TYPE_CATALOG,
+          (state) => new TaskType(state),
+        ),
         {
           provide: ProjectReviewRepository,
           inject: [getDatabaseConnectionToken(), UnitOfWork],

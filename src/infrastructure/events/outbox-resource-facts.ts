@@ -73,6 +73,15 @@ export class OutboxResourceFacts implements ResourceFacts {
     if (key === 'project.budget_changed') return undefined;
     if (key.startsWith('time_entry.') && isStampOnly(data as TimeEntryFact))
       return undefined;
+    // Catalog types belong to no project.
+    if (!('projectId' in data))
+      return {
+        target: {
+          type: key.split('.')[0],
+          id: data.typeId,
+          label: truncateLabel(data.name),
+        },
+      };
     const project = await this.read('projects', data.projectId);
     // Every label needs the project; without it the fact is still published.
     if (!project) return undefined;

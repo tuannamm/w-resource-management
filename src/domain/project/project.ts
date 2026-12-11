@@ -63,6 +63,8 @@ export interface ProjectState {
   taskLockSeq?: number;
   managerLockSeq?: number;
   writeLockSeq?: number;
+  /** Absent only on data created before types existed. */
+  typeId?: string;
   managerId: string;
   approvalRevision?: number;
   managerAssignedBy: string;
@@ -103,6 +105,7 @@ export class Project {
     'taskLockSeq' | 'managerLockSeq' | 'writeLockSeq'
   >;
   readonly #persistedStatus: ProjectStatus;
+  declare readonly typeId?: string;
   declare readonly managerId: string;
   declare readonly approvalRevision?: number;
   declare readonly managerAssignedBy: string;
@@ -208,7 +211,10 @@ export class Project {
   }
   update(
     patch: Partial<
-      Pick<ProjectState, 'name' | 'description' | 'startDate' | 'endDate'>
+      Pick<
+        ProjectState,
+        'name' | 'description' | 'startDate' | 'endDate' | 'typeId'
+      >
     >,
   ): void {
     requireActive(this);

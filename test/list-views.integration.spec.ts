@@ -1,3 +1,4 @@
+import { PROJECT_TYPE_ID, TASK_TYPE_ID, seedTypes } from './helpers/types';
 import { Task } from '../src/domain/task/task';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -200,6 +201,8 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     await app.startAllMicroservices();
 
     connection = app.get(getDatabaseConnectionToken());
+
+    await seedTypes(connection);
     uow = app.get(UnitOfWork);
     commandBus = app.get(CommandBus);
     queryBus = app.get(QueryBus);
@@ -293,6 +296,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
 
     const p1 = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'RVTWO',
         name: 'Alpha Project',
         managerId: pm1Id,
@@ -300,6 +304,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     );
     const p2 = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'OTHER',
         name: 'Beta Project',
         managerId: missingUserId,
@@ -332,6 +337,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
 
     const t1 = await commandBus.execute(
       new CreateTaskCommand(pm1, p1.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Task One',
         priority: 'high',
         dueDate: '2026-12-20',
@@ -340,6 +346,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     );
     const t2 = await commandBus.execute(
       new CreateTaskCommand(pm1, p1.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Task Two',
         priority: 'low',
       }),
@@ -537,13 +544,17 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
 
     const project = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'ATOMIC',
         name: 'Atomic Project',
         managerId: adminId,
       }),
     );
     const task = await commandBus.execute(
-      new CreateTaskCommand(admin, project.id, { title: 'Atomic Task' }),
+      new CreateTaskCommand(admin, project.id, {
+        typeId: TASK_TYPE_ID,
+        title: 'Atomic Task',
+      }),
     );
 
     // Roll back project rename + cascaded task projectName together
@@ -640,7 +651,12 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     const project = await commandBus.execute(
       new CreateProjectCommand(
         { userId: pmId, permissions: new Set(['projects:manage-all']) },
-        { key: 'ASYNC', name: 'Async Views', managerId: pmId },
+        {
+          typeId: PROJECT_TYPE_ID,
+          key: 'ASYNC',
+          name: 'Async Views',
+          managerId: pmId,
+        },
       ),
     );
     await commandBus.execute(
@@ -648,6 +664,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     );
     const task = await commandBus.execute(
       new CreateTaskCommand(member, project.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Async Task',
         assigneeId: memberId,
       }),
@@ -905,6 +922,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     };
     const p1 = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'B2N',
         name: 'Name Watermark Project',
         managerId: pmId,
@@ -916,12 +934,14 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     );
     const t1 = await commandBus.execute(
       new CreateTaskCommand(admin, p1.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Task Sync Versioned',
         assigneeId: memId,
       }),
     );
     const tLegacy = await commandBus.execute(
       new CreateTaskCommand(admin, p1.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Task Legacy User',
         assigneeId: legacyId,
       }),
@@ -1086,6 +1106,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
 
     const p = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'B3A',
         name: 'Approval Race Project',
         managerId: pm1Id,
@@ -1094,12 +1115,14 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     await commandBus.execute(new AddProjectMemberCommand(admin, p.id, memId));
     const tRace = await commandBus.execute(
       new CreateTaskCommand(mem, p.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Race Task',
         assigneeId: memId,
       }),
     );
     const tAuto = await commandBus.execute(
       new CreateTaskCommand(admin, p.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Auto Approved Task',
         assigneeId: pm1Id,
       }),
@@ -1295,13 +1318,17 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
 
     const p = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'S3R',
         name: 'Archive Race Project',
         managerId: pmId,
       }),
     );
     const t = await commandBus.execute(
-      new CreateTaskCommand(admin, p.id, { title: 'Original Task Title' }),
+      new CreateTaskCommand(admin, p.id, {
+        typeId: TASK_TYPE_ID,
+        title: 'Original Task Title',
+      }),
     );
     await commandBus.execute(
       new ChangeTaskStatusCommand(admin, t.id, 'in_progress'),
@@ -1408,6 +1435,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
 
     const p = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'R2R',
         name: 'Residual R2 Project',
         managerId: pmId,
@@ -1416,6 +1444,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
     await commandBus.execute(new AddProjectMemberCommand(admin, p.id, memId));
     const t = await commandBus.execute(
       new CreateTaskCommand(mem, p.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Resubmitted Task',
         assigneeId: memId,
       }),

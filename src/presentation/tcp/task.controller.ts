@@ -1,4 +1,5 @@
-import { Controller, UseFilters } from '@nestjs/common';
+import { TypeEmbedInterceptor } from './type-embed.interceptor';
+import { UseInterceptors, Controller, UseFilters } from '@nestjs/common';
 import { CommandBus, QueryBus } from '@nestjs/cqrs';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import {
@@ -31,6 +32,7 @@ import {
 import { ResourceErrorFilter } from './filters/resource-error.filter';
 @Controller()
 @UseFilters(ResourceErrorFilter)
+@UseInterceptors(TypeEmbedInterceptor)
 export class TaskController {
   constructor(
     private readonly commands: CommandBus,
@@ -63,10 +65,7 @@ export class TaskController {
     );
   }
   @MessagePattern('resource.tasks.get')
-  getTask(
-    @Payload() input: GetTaskInput,
-    @CurrentActor() actor: GatewayActor,
-  ) {
+  getTask(@Payload() input: GetTaskInput, @CurrentActor() actor: GatewayActor) {
     return this.queries.execute(new GetTaskQuery(actor, input.taskId));
   }
   @MessagePattern('resource.tasks.update')

@@ -1,3 +1,4 @@
+import { TASK_TYPE_ID } from './helpers/types';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createConnection, type Connection } from 'mongoose';
@@ -345,7 +346,12 @@ describe('project submission and settlement on real Mongo', () => {
             { next: randomUUID },
             uow,
             noop,
-          ).execute(new CreateTaskCommand(pm, p.projectId, { title: 'New' })),
+          ).execute(
+            new CreateTaskCommand(pm, p.projectId, {
+              typeId: TASK_TYPE_ID,
+              title: 'New',
+            }),
+          ),
         () =>
           new UpdateTaskHandler(projects, tasks, resourceClock, uow).execute(
             new UpdateTaskCommand(pm, p.taskId, { title: 'Edit' }),
@@ -791,6 +797,7 @@ describe('project submission and settlement on real Mongo', () => {
             noop,
           ).execute(
             new CreateTaskCommand(pm, p.projectId, {
+              typeId: TASK_TYPE_ID,
               title: 'Concurrent task',
             }),
           );
@@ -922,7 +929,10 @@ describe('project submission and settlement on real Mongo', () => {
               uow,
               noop,
             ).execute(
-              new CreateTaskCommand(pm, p.projectId, { title: 'Late task' }),
+              new CreateTaskCommand(pm, p.projectId, {
+                typeId: TASK_TYPE_ID,
+                title: 'Late task',
+              }),
             )
           : kind === 'entry create'
             ? time.create.execute(

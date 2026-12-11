@@ -211,6 +211,7 @@ describe('ApplyApprovalDecisionHandler', () => {
         taskId: 'task-1',
         projectId: 'proj-1',
         taskTitle: 'Ship RM1',
+        typeId: null,
         projectName: 'Platform',
         completedBy: 'pm-1',
         completedAt: nowIso,

@@ -22,6 +22,9 @@ export class TaskPersistenceEntity {
   @Field({ type: String })
   projectId!: string;
 
+  @Field({ type: String })
+  typeId!: string;
+
   @Field({ type: Number, required: true })
   number!: number;
 

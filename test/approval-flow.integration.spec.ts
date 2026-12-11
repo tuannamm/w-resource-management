@@ -1,3 +1,4 @@
+import { PROJECT_TYPE_ID, TASK_TYPE_ID, seedTypes } from './helpers/types';
 import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -205,6 +206,8 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     await app.startAllMicroservices();
 
     connection = app.get(getDatabaseConnectionToken());
+
+    await seedTypes(connection);
     commandBus = app.get(CommandBus);
     projects = app.get(PROJECT_REPOSITORY);
     tasks = app.get(TASK_REPOSITORY);
@@ -284,6 +287,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     };
     const p = await commandBus.execute(
       new CreateProjectCommand(pm, {
+        typeId: PROJECT_TYPE_ID,
         key: 'PSOUTBOX',
         name: 'Project outbox',
         managerId: pm.userId,
@@ -291,7 +295,10 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       }),
     );
     const task = await commandBus.execute(
-      new CreateTaskCommand(pm, p.id, { title: 'Final task' }),
+      new CreateTaskCommand(pm, p.id, {
+        typeId: TASK_TYPE_ID,
+        title: 'Final task',
+      }),
     );
     await connection
       .db!.collection('tasks')
@@ -428,13 +435,17 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     const pm = { userId: randomUUID(), permissions: new Set<string>() };
     const p = await commandBus.execute(
       new CreateProjectCommand(pm, {
+        typeId: PROJECT_TYPE_ID,
         key: 'PSSELF',
         name: 'Self approval',
         managerId: pm.userId,
       }),
     );
     const task = await commandBus.execute(
-      new CreateTaskCommand(pm, p.id, { title: 'Only task' }),
+      new CreateTaskCommand(pm, p.id, {
+        typeId: TASK_TYPE_ID,
+        title: 'Only task',
+      }),
     );
     await connection
       .db!.collection('tasks')
@@ -499,6 +510,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       };
       const project = await commandBus.execute(
         new CreateProjectCommand(actor, {
+          typeId: PROJECT_TYPE_ID,
           key: 'ROLLBACK',
           name: 'Rollback',
           managerId: actor.userId,
@@ -550,6 +562,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     };
     const project = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'TSHEET',
         name: 'Timesheet Project',
         managerId: memberId,
@@ -779,6 +792,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
 
     const project = await commandBus.execute(
       new CreateProjectCommand(admin, {
+        typeId: PROJECT_TYPE_ID,
         key: 'RM1',
         name: 'Resource Migration',
         managerId: pm1Id,
@@ -800,6 +814,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     );
     const task = await commandBus.execute(
       new CreateTaskCommand(member, project.id, {
+        typeId: TASK_TYPE_ID,
         title: 'Migrate approvals',
         assigneeId: memberId,
       }),

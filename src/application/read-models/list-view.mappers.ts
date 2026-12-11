@@ -118,6 +118,7 @@ export function toProjectListItem(
   const { participantIds, sourceVersion: _sourceVersion, ...rest } = record;
   return {
     ...rest,
+    type: record.type ?? null,
     taskCounts: { ...record.taskCounts },
     reviewRound: record.reviewRound ?? 0,
     submittedAt: record.submittedAt ?? null,
@@ -143,6 +144,7 @@ export function toTaskListItem(record: TaskListViewRecord): TaskListItem {
   } = record;
   return {
     ...rest,
+    type: record.type ?? null,
     approval: record.approval
       ? {
           pending: record.approval.pending,

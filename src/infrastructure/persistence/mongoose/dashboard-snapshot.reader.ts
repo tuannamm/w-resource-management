@@ -44,6 +44,7 @@ const SOURCES: Record<
     collection: 'projects',
     map: (row) => ({
       projectId: row._id,
+      typeId: row.typeId ?? null,
       projectName: row.name,
       key: row.key,
       status: row.status,
@@ -63,6 +64,7 @@ const SOURCES: Record<
     map: (row) => ({
       taskId: row._id,
       projectId: row.projectId,
+      typeId: row.typeId ?? null,
       status: row.status,
       assigneeId: row.assigneeId ?? null,
       entityVersion: row.version,

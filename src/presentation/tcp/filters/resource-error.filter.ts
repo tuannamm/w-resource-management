@@ -10,6 +10,9 @@ import type { GatewayRpcError } from '@lib-infrastructure/gateway-rpc';
 import { TIME_TRACKING_DOMAIN_STATUS } from '../time-tracking/domain-status';
 
 const DOMAIN_STATUS: Record<string, number> = {
+  TYPE_CODE_TAKEN: 409,
+  TYPE_NOT_FOUND: 404,
+  TYPE_INACTIVE: 422,
   PROJECT_LOCKED: 409,
   PROJECT_NOT_READY: 409,
   PROJECT_NOT_SUBMITTED: 409,

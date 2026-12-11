@@ -141,6 +141,7 @@ describe('real DTOs passed to resource handlers', () => {
           key: 'PM',
           name: 'Project',
           managerId: userId,
+          typeId: userId,
         }),
       ),
     );
@@ -155,7 +156,7 @@ describe('real DTOs passed to resource handlers', () => {
       new CreateTaskCommand(
         actor,
         project.id,
-        parse(TaskCreateDto, { title: 'Task' }),
+        parse(TaskCreateDto, { title: 'Task', typeId: userId }),
       ),
     );
     const createdProject = jest.mocked(projects.create).mock.calls[0][0];

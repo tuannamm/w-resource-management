@@ -23,6 +23,7 @@ export function projectView(project: Project, actor: Actor) {
   } = project;
   return {
     ...rest,
+    typeId: project.typeId ?? null,
     reviewRound: project.reviewRound,
     submittedAt: project.submittedAt ?? null,
     submittedBy: project.submittedBy ?? null,
@@ -50,6 +51,7 @@ export function taskView(task: Task, project: Project) {
   } = task;
   return {
     ...rest,
+    typeId: task.typeId ?? null,
     projectKey: project.key,
     key: `${project.key}-${task.number}`,
   };

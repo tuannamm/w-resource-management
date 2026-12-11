@@ -16,6 +16,12 @@ import { MemberController } from '../member.controller';
 import { ResourceController } from '../resource.controller';
 import { TimeTrackingController } from '../time-tracking/time-tracking.controller';
 import * as inputs from './inputs';
+import { TypeController } from '../type.controller';
+import {
+  CreateTypeInput,
+  SetTypeActiveInput,
+  UpdateTypeInput,
+} from './type.dto';
 import {
   AddMemberInput,
   ArchiveProjectInput,
@@ -59,9 +65,18 @@ const controllers = [
   MemberController,
   ResourceController,
   TimeTrackingController,
+  TypeController,
 ];
 
 const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
+  'resource.projectTypes.create': CreateTypeInput,
+  'resource.projectTypes.update': UpdateTypeInput,
+  'resource.projectTypes.activate': SetTypeActiveInput,
+  'resource.projectTypes.deactivate': SetTypeActiveInput,
+  'resource.taskTypes.create': CreateTypeInput,
+  'resource.taskTypes.update': UpdateTypeInput,
+  'resource.taskTypes.activate': SetTypeActiveInput,
+  'resource.taskTypes.deactivate': SetTypeActiveInput,
   'projects.activities.list': ListProjectActivitiesInput,
   'resource.projects.list': ListProjectsInput,
   'resource.projects.create': CreateProjectInput,
@@ -98,9 +113,13 @@ const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
   'resource.timesheets.reserveBudget': ReserveBudgetInput,
 };
 
-const EXPECTED_NO_INPUT_PATTERNS = ['resource.ping'] as const;
+const EXPECTED_NO_INPUT_PATTERNS = [
+  'resource.ping',
+  'resource.projectTypes.list',
+  'resource.taskTypes.list',
+] as const;
 
-it('covers all 37 message handlers against explicit per-pattern @Payload and no-input inventory', () => {
+it('covers every message handler against explicit per-pattern @Payload and no-input inventory', () => {
   expect(findGatewayRpcIssues(controllers)).toEqual([]);
 
   const discovered = new Map<
@@ -222,5 +241,37 @@ it('declares validators for every DTO field', async () => {
       dto: input.name,
       missing: fields.filter((field) => !validated.has(field)),
     }).toEqual({ dto: input.name, missing: [] });
+  }
+});
+
+it('rejects extra, unknown or null type fields', () => {
+  const create = { code: 'BUG', name: 'Bug', color: 'err', icon: 'alert' };
+  expect(parseGatewayInput(CreateTypeInput, create)).toEqual(create);
+  for (const [dto, body] of [
+    [CreateTypeInput, { ...create, active: false }],
+    [CreateTypeInput, { ...create, color: 'red' }],
+    [UpdateTypeInput, { id, version: 1, code: 'NEW' }],
+    [UpdateTypeInput, { id, version: 1, name: null }],
+    [SetTypeActiveInput, { id }],
+  ] as const)
+    expect(() => parseGatewayInput(dto, body)).toThrow(
+      expect.objectContaining({ code: 'VALIDATION_ERROR' }),
+    );
+});
+
+it('takes a null, empty or 500-character type description, and no longer', () => {
+  const create = { code: 'BUG', name: 'Bug', color: 'err', icon: 'alert' };
+  for (const [dto, body] of [
+    [CreateTypeInput, create],
+    [UpdateTypeInput, { id, version: 1 }],
+  ] as const) {
+    for (const description of [null, '', 'x'.repeat(500)])
+      expect(
+        parseGatewayInput(dto, { ...body, description }),
+      ).toHaveProperty('description', description);
+    for (const description of ['x'.repeat(501), 5])
+      expect(() => parseGatewayInput(dto, { ...body, description })).toThrow(
+        expect.objectContaining({ details: { fields: ['description'] } }),
+      );
   }
 });

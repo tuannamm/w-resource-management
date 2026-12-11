@@ -16,6 +16,7 @@ import type {
   ProjectRepository,
   TaskRepository,
 } from '../ports/resource.ports';
+import { anyTypeUsable, type TypeUsage } from '../ports/type.ports';
 import {
   checkVersion,
   fail,
@@ -26,6 +27,7 @@ import {
   requireTaskEditor,
   requireUnusedOrLive,
   saveTask,
+  useType,
 } from '../resource-support';
 import { taskView } from '../resource-view';
 import type {
@@ -67,6 +69,7 @@ export class CreateTaskHandler {
     private readonly uow: TransactionRunner,
     private readonly events: TaskAssignedPublisher,
     private readonly listViews: ListViewProjector = noopListViewProjector,
+    private readonly types: TypeUsage = anyTypeUsable,
   ) {}
   async execute({ actor, projectId, input, key }: CreateTaskCommand) {
     if (key) {
@@ -108,6 +111,7 @@ export class CreateTaskHandler {
         if (!locked) {
           throw createProjectTaskLockConflictError();
         }
+        await useType(this.types, input.typeId);
         const now = this.clock.now();
         const task = Task.create({
           ...input,
@@ -132,6 +136,7 @@ export class CreateTaskHandler {
           await this.events.publish({
             taskId: task.id,
             projectId: task.projectId,
+            typeId: task.typeId ?? null,
             taskTitle: task.title,
             projectName: project.name,
             assigneeId: task.assigneeId,
@@ -159,6 +164,7 @@ export class UpdateTaskHandler {
     private readonly clock: Clock,
     private readonly uow: TransactionRunner,
     private readonly listViews: ListViewProjector = noopListViewProjector,
+    private readonly types: TypeUsage = anyTypeUsable,
   ) {}
   async execute({ actor, id, input }: UpdateTaskCommand) {
     return this.uow.run(async () => {
@@ -178,6 +184,8 @@ export class UpdateTaskHandler {
         throw createProjectTaskLockConflictError();
       }
       const { version, ...patch } = input;
+      if (patch.typeId && patch.typeId !== task.typeId)
+        await useType(this.types, patch.typeId);
       task.update(patch);
       await saveTask(this.tasks, this.clock, task, version);
       await this.listViews.onTaskUpdated(task);
@@ -236,6 +244,7 @@ export class ChangeTaskStatusHandler {
           {
             taskId: task.id,
             projectId: task.projectId,
+            typeId: task.typeId ?? null,
             taskTitle: task.title,
             projectName: project.name,
             managerId: project.managerId,
@@ -291,6 +300,7 @@ export class AssignTaskHandler {
         await this.events.publish({
           taskId: task.id,
           projectId: task.projectId,
+          typeId: task.typeId ?? null,
           taskTitle: task.title,
           projectName: project.name,
           assigneeId,

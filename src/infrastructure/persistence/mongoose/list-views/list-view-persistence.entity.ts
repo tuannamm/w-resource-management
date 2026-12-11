@@ -45,6 +45,15 @@ export class ProjectTaskCountsPersistenceEntity {
     },
     { fields: { participantIds: 1, status: 1, key: 1, _id: 1 } },
     { fields: { managerId: 1 } },
+    { fields: { typeId: 1, createdAt: 1, _id: 1 } },
+    { fields: { typeId: 1, name: 1, _id: 1 }, options: viCollation },
+    { fields: { typeId: 1, key: 1, _id: 1 } },
+    { fields: { participantIds: 1, typeId: 1, createdAt: 1, _id: 1 } },
+    {
+      fields: { participantIds: 1, typeId: 1, name: 1, _id: 1 },
+      options: viCollation,
+    },
+    { fields: { participantIds: 1, typeId: 1, key: 1, _id: 1 } },
   ],
 })
 export class ProjectListViewPersistenceEntity {
@@ -71,6 +80,12 @@ export class ProjectListViewPersistenceEntity {
   statusBeforeArchive!: string;
   @Field({ type: String })
   currentApprovalRequestId!: string;
+
+  @Field({ type: String, default: null })
+  typeId!: string;
+
+  @Field({ type: Object, default: null })
+  type!: object;
 
   @Field({ type: String, required: true })
   managerId!: string;
@@ -208,6 +223,13 @@ export class TaskApprovalPersistenceEntity {
       },
     },
     { fields: { assigneeId: 1 } },
+    { fields: { projectId: 1, typeId: 1, number: 1, _id: 1 } },
+    { fields: { projectId: 1, typeId: 1, createdAt: 1, _id: 1 } },
+    { fields: { projectId: 1, participantIds: 1, typeId: 1, number: 1, _id: 1 } },
+    { fields: { projectId: 1, participantIds: 1, typeId: 1, createdAt: 1, _id: 1 } },
+    { fields: { assigneeId: 1, participantIds: 1, typeId: 1, number: 1, _id: 1 } },
+    { fields: { assigneeId: 1, participantIds: 1, typeId: 1, createdAt: 1, _id: 1 } },
+    { fields: { typeId: 1 } },
     {
       fields: {
         assigneeId: 1,
@@ -250,6 +272,12 @@ export class TaskListViewPersistenceEntity {
 
   @Field({ type: String, required: true })
   projectId!: string;
+
+  @Field({ type: String, default: null })
+  typeId!: string;
+
+  @Field({ type: Object, default: null })
+  type!: object;
 
   @Field({ type: String, required: true })
   projectKey!: string;

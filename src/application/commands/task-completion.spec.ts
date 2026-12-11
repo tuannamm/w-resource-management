@@ -106,6 +106,7 @@ it('publishes task.review_requested after locking project manager and saving in_
       taskId: 'task',
       projectId: 'project',
       taskTitle: 'Task title',
+      typeId: null,
       projectName: 'Project name',
       managerId: 'manager',
     },
