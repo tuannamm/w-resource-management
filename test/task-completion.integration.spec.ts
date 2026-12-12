@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
@@ -68,8 +69,7 @@ beforeAll(async () => {
   uow = testingModule.get(UnitOfWork);
   projects = new MongoProjectRepository(connection, uow);
   tasks = new MongoTaskRepository(connection, uow);
-  await projects.ensureIndexes();
-  await tasks.ensureIndexes();
+  await createResourceTestIndexes(connection);
   handler = new NestChangeTaskStatusHandler(
     projects,
     tasks,

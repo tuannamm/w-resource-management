@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { TASK_TYPE_ID } from './helpers/types';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
@@ -84,8 +85,7 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
     eventBus = testingModule.get(EventBus);
     projects = new MongoProjectRepository(connection, uow);
     tasks = new MongoTaskRepository(connection, uow);
-    await projects.ensureIndexes();
-    await tasks.ensureIndexes();
+    await createResourceTestIndexes(connection);
     await connection
       .db!.createCollection(OUTBOX_COLLECTION)
       .catch(() => undefined);

@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { TASK_TYPE_ID } from './helpers/types';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -203,12 +204,7 @@ describe('project submission and settlement on real Mongo', () => {
     review = new MongoProjectReviewRepository(connection, uow);
     entries = new MongooseTimeTrackingRepository(connection, uow);
     budget = new MongooseBudgetRepository(connection, uow);
-    await Promise.all([
-      projects.ensureIndexes(),
-      tasks.ensureIndexes(),
-      entries.ensureIndexes(),
-      budget.ensureIndexes(),
-    ]);
+    await createResourceTestIndexes(connection);
     events = {
       submitted: jest.fn(async () => undefined),
       approved: jest.fn(async () => undefined),

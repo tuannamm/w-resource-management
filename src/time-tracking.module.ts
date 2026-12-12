@@ -55,7 +55,6 @@ import { TimeTrackingController } from './presentation/tcp/time-tracking/time-tr
         events: EventBus,
       ) => {
         const repository = new MongooseTimeTrackingRepository(connection, uow);
-        await repository.ensureIndexes();
         return publishingTimeTracking(
           repository,
           new OutboxResourceFacts(events, connection, uow),
@@ -71,7 +70,6 @@ import { TimeTrackingController } from './presentation/tcp/time-tracking/time-tr
         events: EventBus,
       ) => {
         const repository = new MongooseBudgetRepository(connection, uow);
-        await repository.ensureIndexes();
         return publishingBudget(
           repository,
           new OutboxResourceFacts(events, connection, uow),

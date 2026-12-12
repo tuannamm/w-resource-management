@@ -73,13 +73,6 @@ export class MongooseTimeTrackingRepository extends TimeTrackingRepository {
   getSheetModel(): Model<SheetRow> {
     return this.sheetModel;
   }
-  // See MongoProjectRepository.ensureIndexes: init() is a no-op when autoIndex is off.
-  async ensureIndexes(): Promise<void> {
-    await Promise.all([
-      this.entryModel.createIndexes(),
-      this.sheetModel.createIndexes(),
-    ]);
-  }
   private session() {
     return this.uow?.currentSession() ?? null;
   }

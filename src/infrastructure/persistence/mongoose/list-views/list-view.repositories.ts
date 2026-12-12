@@ -38,10 +38,6 @@ export class MongoProjectListViewRepository implements ProjectListViewReader {
     return this.model;
   }
 
-  async ensureIndexes(): Promise<void> {
-    await this.model.createIndexes();
-  }
-
   async findById(projectId: string): Promise<ProjectListViewRecord | null> {
     const document = await this.model
       .findOne({ _id: projectId })
@@ -99,10 +95,6 @@ export class MongoTaskListViewRepository implements TaskListViewReader {
 
   getModel(): Model<any> {
     return this.model;
-  }
-
-  async ensureIndexes(): Promise<void> {
-    await this.model.createIndexes();
   }
 
   async findById(taskId: string): Promise<TaskListViewRecord | null> {

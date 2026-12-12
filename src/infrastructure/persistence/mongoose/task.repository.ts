@@ -22,13 +22,6 @@ export class MongoTaskRepository implements TaskRepository {
   getModel(): Model<any> {
     return this.model;
   }
-  // See MongoProjectRepository.ensureIndexes: init() is a no-op when autoIndex is off.
-  async ensureIndexes(): Promise<void> {
-    await Promise.all([
-      this.model.createIndexes(),
-      this.counter.createIndexes(),
-    ]);
-  }
   async find(id: string): Promise<Task | null> {
     const document = await this.model
       .findOne({ _id: id, deletedAt: null })

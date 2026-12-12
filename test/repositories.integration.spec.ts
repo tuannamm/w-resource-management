@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
 import { assertIndexedList } from '@lib-infrastructure/database';
@@ -71,19 +72,14 @@ const task = (id: string, number: number, idempotencyKey?: string): Task =>
 beforeAll(async () => {
   connection = await createConnection(
     process.env.W1_MONGO_URI ?? 'mongodb://127.0.0.1:27028/resource_w1_test',
-    // Same as DatabaseModule: no automatic index builds. Indexes must come from ensureIndexes().
+    // Same as DatabaseModule: no automatic index builds. Indexes come from the test fixture; services create none.
     { autoIndex: false },
   ).asPromise();
   projects = new MongoProjectRepository(connection);
   tasks = new MongoTaskRepository(connection);
   projectViews = new MongoProjectListViewRepository(connection);
   taskViews = new MongoTaskListViewRepository(connection);
-  await Promise.all([
-    projects.ensureIndexes(),
-    tasks.ensureIndexes(),
-    projectViews.ensureIndexes(),
-    taskViews.ensureIndexes(),
-  ]);
+  await createResourceTestIndexes(connection);
 });
 afterAll(async () => {
   await connection.dropDatabase();
@@ -97,7 +93,7 @@ beforeEach(async () => {
   );
 });
 
-test('clean database + autoIndex off: ensureIndexes creates the unique indexes and blocks duplicates', async () => {
+test('clean database + autoIndex off: fixture-created unique indexes block duplicates', async () => {
   const names = async (collection: string) =>
     (await connection.collection(collection).indexes()).map(
       (index) => index.name,

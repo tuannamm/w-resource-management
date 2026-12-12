@@ -1,19 +1,7 @@
 import { Entity, Field, MongoDBRepository } from '@lib-infrastructure/database';
-const activeOnly = { partialFilterExpression: { deletedAt: null } } as const;
 @Entity({
   collection: 'tasks',
   versionKey: false,
-  indexes: [
-    { fields: { projectId: 1, number: 1 }, options: { unique: true } },
-    {
-      fields: { createdBy: 1, idempotencyKey: 1 },
-      options: {
-        unique: true,
-        partialFilterExpression: { idempotencyKey: { $type: 'string' } },
-      },
-    },
-    { fields: { projectId: 1, assigneeId: 1, status: 1 }, options: activeOnly },
-  ],
 })
 export class TaskPersistenceEntity {
   @Field({ type: String })

@@ -39,10 +39,6 @@ export class MongoTypeRepository implements TypeRepository {
         ? persistenceModel(connection, TaskTypeSchemaPersistenceEntity)
         : null;
   }
-  // See MongoProjectRepository.ensureIndexes; the unique code is a business rule.
-  async ensureIndexes(): Promise<void> {
-    await this.model.createIndexes();
-  }
   private session() {
     return this.uow?.currentSession() ?? null;
   }

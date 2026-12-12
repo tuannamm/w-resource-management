@@ -17,16 +17,6 @@ export class ProjectMemberPersistenceEntity {
 @Entity({
   collection: 'projects',
   versionKey: false,
-  indexes: [
-    { fields: { key: 1 }, options: { unique: true } },
-    {
-      fields: { createdBy: 1, idempotencyKey: 1 },
-      options: {
-        unique: true,
-        partialFilterExpression: { idempotencyKey: { $type: 'string' } },
-      },
-    },
-  ],
 })
 export class ProjectPersistenceEntity {
   @Field({ type: String })

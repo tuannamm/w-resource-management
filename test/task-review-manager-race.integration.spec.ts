@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
@@ -79,8 +80,7 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     commandBus = testingModule.get(CommandBus);
     projects = new MongoProjectRepository(connection, uow);
     tasks = new MongoTaskRepository(connection, uow);
-    await projects.ensureIndexes();
-    await tasks.ensureIndexes();
+    await createResourceTestIndexes(connection);
     await connection
       .db!.createCollection(OUTBOX_COLLECTION)
       .catch(() => undefined);

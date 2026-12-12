@@ -1,8 +1,6 @@
 import { Entity, Field, MongoDBRepository } from '@lib-infrastructure/database';
-import { PROJECT_NAME_COLLATION } from '../../../../bootstrap/list-specs';
 export const PROJECT_LIST_VIEW_COLLECTION = 'project_list_view';
 export const TASK_LIST_VIEW_COLLECTION = 'task_list_view';
-const viCollation = { collation: PROJECT_NAME_COLLATION } as const;
 @Entity({ _id: false })
 export class ProjectTaskCountsPersistenceEntity {
   @Field({ type: Number, required: true, default: 0 })
@@ -21,40 +19,6 @@ export class ProjectTaskCountsPersistenceEntity {
 @Entity({
   collection: PROJECT_LIST_VIEW_COLLECTION,
   versionKey: false,
-  indexes: [
-    { fields: { createdAt: 1, _id: 1 } },
-    { fields: { name: 1, _id: 1 }, options: viCollation },
-    { fields: { key: 1, _id: 1 } },
-    { fields: { status: 1, createdAt: 1, _id: 1 } },
-    { fields: { status: 1, name: 1, _id: 1 }, options: viCollation },
-    { fields: { status: 1, key: 1, _id: 1 } },
-    { fields: { participantIds: 1, createdAt: 1, _id: 1 } },
-    { fields: { participantIds: 1, name: 1, _id: 1 }, options: viCollation },
-    { fields: { participantIds: 1, key: 1, _id: 1 } },
-    {
-      fields: {
-        participantIds: 1,
-        status: 1,
-        createdAt: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: { participantIds: 1, status: 1, name: 1, _id: 1 },
-      options: viCollation,
-    },
-    { fields: { participantIds: 1, status: 1, key: 1, _id: 1 } },
-    { fields: { managerId: 1 } },
-    { fields: { typeId: 1, createdAt: 1, _id: 1 } },
-    { fields: { typeId: 1, name: 1, _id: 1 }, options: viCollation },
-    { fields: { typeId: 1, key: 1, _id: 1 } },
-    { fields: { participantIds: 1, typeId: 1, createdAt: 1, _id: 1 } },
-    {
-      fields: { participantIds: 1, typeId: 1, name: 1, _id: 1 },
-      options: viCollation,
-    },
-    { fields: { participantIds: 1, typeId: 1, key: 1, _id: 1 } },
-  ],
 })
 export class ProjectListViewPersistenceEntity {
   @Field({ type: String, required: true })
@@ -143,128 +107,6 @@ export class TaskApprovalPersistenceEntity {
 @Entity({
   collection: TASK_LIST_VIEW_COLLECTION,
   versionKey: false,
-  indexes: [
-    { fields: { projectId: 1, number: 1, _id: 1 } },
-    { fields: { projectId: 1, createdAt: 1, _id: 1 } },
-    { fields: { projectId: 1, status: 1, number: 1, _id: 1 } },
-    { fields: { projectId: 1, status: 1, createdAt: 1, _id: 1 } },
-    { fields: { projectId: 1, assigneeId: 1, number: 1, _id: 1 } },
-    { fields: { projectId: 1, assigneeId: 1, createdAt: 1, _id: 1 } },
-    { fields: { projectId: 1, priority: 1, number: 1, _id: 1 } },
-    { fields: { projectId: 1, priority: 1, createdAt: 1, _id: 1 } },
-    {
-      fields: {
-        projectId: 1,
-        participantIds: 1,
-        number: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        projectId: 1,
-        participantIds: 1,
-        createdAt: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        projectId: 1,
-        participantIds: 1,
-        status: 1,
-        number: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        projectId: 1,
-        participantIds: 1,
-        status: 1,
-        createdAt: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        projectId: 1,
-        participantIds: 1,
-        assigneeId: 1,
-        number: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        projectId: 1,
-        participantIds: 1,
-        assigneeId: 1,
-        createdAt: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        projectId: 1,
-        participantIds: 1,
-        priority: 1,
-        number: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        projectId: 1,
-        participantIds: 1,
-        priority: 1,
-        createdAt: 1,
-        _id: 1,
-      },
-    },
-    { fields: { assigneeId: 1 } },
-    { fields: { projectId: 1, typeId: 1, number: 1, _id: 1 } },
-    { fields: { projectId: 1, typeId: 1, createdAt: 1, _id: 1 } },
-    { fields: { projectId: 1, participantIds: 1, typeId: 1, number: 1, _id: 1 } },
-    { fields: { projectId: 1, participantIds: 1, typeId: 1, createdAt: 1, _id: 1 } },
-    { fields: { assigneeId: 1, participantIds: 1, typeId: 1, number: 1, _id: 1 } },
-    { fields: { assigneeId: 1, participantIds: 1, typeId: 1, createdAt: 1, _id: 1 } },
-    { fields: { typeId: 1 } },
-    {
-      fields: {
-        assigneeId: 1,
-        participantIds: 1,
-        number: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        assigneeId: 1,
-        participantIds: 1,
-        createdAt: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        assigneeId: 1,
-        participantIds: 1,
-        status: 1,
-        number: 1,
-        _id: 1,
-      },
-    },
-    {
-      fields: {
-        assigneeId: 1,
-        participantIds: 1,
-        status: 1,
-        createdAt: 1,
-        _id: 1,
-      },
-    },
-  ],
 })
 export class TaskListViewPersistenceEntity {
   @Field({ type: String, required: true })

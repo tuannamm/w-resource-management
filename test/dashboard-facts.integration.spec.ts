@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { PROJECT_TYPE_ID, TASK_TYPE_ID } from './helpers/types';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -186,12 +187,7 @@ beforeAll(async () => {
   const rawTasks = new MongoTaskRepository(connection, uow);
   const rawEntries = new MongooseTimeTrackingRepository(connection, uow);
   const rawBudget = new MongooseBudgetRepository(connection, uow);
-  await Promise.all([
-    rawProjects.ensureIndexes(),
-    rawTasks.ensureIndexes(),
-    rawEntries.ensureIndexes(),
-    rawBudget.ensureIndexes(),
-  ]);
+  await createResourceTestIndexes(connection);
   projects = publishingProjects(rawProjects, facts);
   const tasks = publishingTasks(rawTasks, facts);
   const entries = publishingTimeTracking(rawEntries, facts);

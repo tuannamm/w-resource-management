@@ -180,7 +180,6 @@ function typeCatalogProviders(
         events: EventBus,
       ) => {
         const repository = new MongoTypeRepository(kind, connection, uow);
-        await repository.ensureIndexes();
         return publishingTypes(
           repository,
           kind,
@@ -517,7 +516,6 @@ export class AppModule {
           ) => {
             const facts = new OutboxResourceFacts(events, connection, uow);
             const repository = new MongoProjectRepository(connection, uow);
-            await repository.ensureIndexes();
             return publishingProjects(repository, facts);
           },
         },
@@ -531,7 +529,6 @@ export class AppModule {
           ) => {
             const facts = new OutboxResourceFacts(events, connection, uow);
             const repository = new MongoTaskRepository(connection, uow);
-            await repository.ensureIndexes();
             return publishingTasks(repository, facts);
           },
         },
@@ -546,7 +543,6 @@ export class AppModule {
               connection,
               uow,
             );
-            await repository.ensureIndexes();
             return repository;
           },
         },
@@ -558,7 +554,6 @@ export class AppModule {
             uow: UnitOfWork,
           ) => {
             const repository = new MongoTaskListViewRepository(connection, uow);
-            await repository.ensureIndexes();
             return repository;
           },
         },

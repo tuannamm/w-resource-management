@@ -42,9 +42,6 @@ export class MongooseBudgetRepository extends BudgetRepository {
       BudgetReservationPersistenceEntity,
     );
   }
-  async ensureIndexes(): Promise<void> {
-    await this.model.createIndexes();
-  }
   private session() {
     return this.uow?.currentSession();
   }

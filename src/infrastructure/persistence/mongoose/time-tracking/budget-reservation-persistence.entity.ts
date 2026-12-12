@@ -2,10 +2,6 @@ import { Entity, Field, MongoDBRepository } from '@lib-infrastructure/database';
 @Entity({
   collection: 'budget_reservations',
   versionKey: false,
-  indexes: [
-    { fields: { timesheetId: 1, status: 1 } },
-    { fields: { status: 1, expiresAt: 1 } },
-  ],
 })
 export class BudgetReservationPersistenceEntity {
   @Field({ type: String })

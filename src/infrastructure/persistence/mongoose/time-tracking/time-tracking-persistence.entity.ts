@@ -26,21 +26,6 @@ export class TimeEntryOriginalPersistenceEntity {
 @Entity({
   collection: 'time_entries',
   versionKey: false,
-  indexes: [
-    { fields: { userId: 1, workDate: 1, _id: 1 } },
-    { fields: { projectId: 1, workDate: 1, _id: 1 } },
-    { fields: { projectId: 1, userId: 1, workDate: 1, _id: 1 } },
-    { fields: { projectId: 1, weekStart: 1 } },
-    // Dashboard reconciliation pages a date window across all projects.
-    { fields: { workDate: 1, _id: 1 } },
-    {
-      fields: { createdBy: 1, idempotencyKey: 1 },
-      options: {
-        unique: true,
-        partialFilterExpression: { idempotencyKey: { $type: 'string' } },
-      },
-    },
-  ],
 })
 export class TimeEntryPersistenceEntity {
   @Field({ type: String })
@@ -114,11 +99,6 @@ export class TimeEntryPersistenceRepository extends MongoDBRepository<TimeEntryP
 @Entity({
   collection: 'timesheets',
   versionKey: false,
-  indexes: [
-    { fields: { projectId: 1, weekStart: 1 }, options: { unique: true } },
-    { fields: { projectId: 1, weekStart: 1, _id: 1 } },
-    { fields: { projectId: 1, status: 1, weekStart: 1, _id: 1 } },
-  ],
 })
 export class TimesheetPersistenceEntity {
   @Field({ type: String })

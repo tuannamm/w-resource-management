@@ -1,9 +1,5 @@
 import { Entity, Field, MongoDBRepository } from '@lib-infrastructure/database';
 
-const indexes = [
-  { fields: { code: 1 as const }, options: { unique: true } },
-];
-
 export class TypeFields {
   @Field({ type: String })
   _id!: string;
@@ -40,10 +36,10 @@ export class TypeFields {
   version!: number;
 }
 
-@Entity({ collection: 'project_types', versionKey: false, indexes })
+@Entity({ collection: 'project_types', versionKey: false })
 export class ProjectTypePersistenceEntity extends TypeFields {}
 
-@Entity({ collection: 'task_types', versionKey: false, indexes })
+@Entity({ collection: 'task_types', versionKey: false })
 export class TaskTypePersistenceEntity extends TypeFields {
   /** Current version of the field schema; absent on types made before fields. */
   @Field({ type: Number })

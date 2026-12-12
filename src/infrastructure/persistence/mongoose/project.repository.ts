@@ -20,11 +20,6 @@ export class MongoProjectRepository implements ProjectRepository {
   getModel(): Model<any> {
     return this.model;
   }
-  // DatabaseModule defaults to autoIndex:false, so Model.init() builds NO indexes.
-  // Create them explicitly; the unique ones (key, idempotency) are business rules.
-  async ensureIndexes(): Promise<void> {
-    await this.model.createIndexes();
-  }
   async find(id: string): Promise<Project | null> {
     const document = await this.model
       .findOne({ _id: id, deletedAt: null })

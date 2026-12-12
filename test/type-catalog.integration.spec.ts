@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { randomUUID } from 'node:crypto';
 import { createServer as createHttpServer, type Server } from 'node:http';
 import { createServer as createNetServer, type AddressInfo } from 'node:net';
@@ -105,6 +106,7 @@ describe('type catalogs (real Mongo rs0 + RabbitMQ)', () => {
     await startRabbitMQ(app);
     await app.startAllMicroservices();
     connection = app.get(getDatabaseConnectionToken());
+    await createResourceTestIndexes(connection);
     commands = app.get(CommandBus);
     queries = app.get(QueryBus);
     uow = app.get(UnitOfWork);

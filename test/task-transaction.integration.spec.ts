@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
@@ -17,8 +18,7 @@ it('rolls back the task save with the real UnitOfWork when publication fails', a
     const uow = new UnitOfWork(connection);
     const projects = new MongoProjectRepository(connection, uow);
     const tasks = new MongoTaskRepository(connection, uow);
-    await projects.ensureIndexes();
-    await tasks.ensureIndexes();
+    await createResourceTestIndexes(connection);
     const now = '2026-12-05T09:00:00.000Z';
     const actor = { userId: randomUUID(), permissions: new Set<string>() };
     const projectId = randomUUID(),

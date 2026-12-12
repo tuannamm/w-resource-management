@@ -1,3 +1,4 @@
+import { createResourceTestIndexes } from './index-specs';
 import { TimeEntry } from '../src/domain/time-tracking/time-tracking';
 import { BudgetReservation } from '../src/domain/time-tracking/time-tracking';
 import { Timesheet } from '../src/domain/time-tracking/time-tracking';
@@ -153,12 +154,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
     budget = new MongooseBudgetRepository(connection, uow);
     projects = new MongoProjectRepository(connection, uow);
     tasks = new MongoTaskRepository(connection, uow);
-    await Promise.all([
-      repo.ensureIndexes(),
-      budget.ensureIndexes(),
-      projects.ensureIndexes(),
-      tasks.ensureIndexes(),
-    ]);
+    await createResourceTestIndexes(connection);
     approvalStatus = new FakeApprovalStatus();
     warnings = [];
     handlers = makeHandlers(
@@ -1613,27 +1609,8 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
         );
         await app.init();
 
-        const sheetIndexes = await seedDb.collection('timesheets').indexes();
-        expect(sheetIndexes).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              key: { projectId: 1, weekStart: 1 },
-              unique: true,
-            }),
-          ]),
-        );
-        for (const col of [
-          'projects',
-          'tasks',
-          'project_list_view',
-          'task_list_view',
-          'time_entries',
-          'budget_reservations',
-        ]) {
-          expect(
-            (await seedDb.collection(col).indexes()).length,
-          ).toBeGreaterThan(1);
-        }
+        // The app creates no indexes; the unique ones the scenarios below need come from the fixture.
+        await createResourceTestIndexes(seedConn);
         expect(
           await seedDb
             .listCollections({ name: 'resource_migrations' })
