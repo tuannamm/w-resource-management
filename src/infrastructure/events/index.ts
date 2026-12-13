@@ -3,6 +3,7 @@ import { RESOURCE_FACT_EVENTS } from './resource-fact.events';
 import { ProjectMemberAddedEvent } from './project-member-added.event';
 import { TaskAssignedEvent } from './task-assigned.event';
 import { TaskCompletedEvent } from './task-completed.event';
+import { TaskDueSoonEvent } from './task-due-soon.event';
 import { TaskReviewRequestedEvent } from './task-review-requested.event';
 import { TimesheetSubmittedEvent } from './timesheet-submitted.event';
 import {
@@ -23,6 +24,11 @@ export {
 export { TaskAssignedData, TaskAssignedEvent } from './task-assigned.event';
 export { TaskCompletedData, TaskCompletedEvent } from './task-completed.event';
 export {
+  TaskDueSoonData,
+  TaskDueSoonEvent,
+  taskDueSoonEvent,
+} from './task-due-soon.event';
+export {
   TaskReviewRequestedData,
   TaskReviewRequestedEvent,
 } from './task-review-requested.event';
@@ -38,6 +44,7 @@ export const RESOURCE_INTEGRATION_EVENTS = [
   ProjectReviewRejectedEvent,
   ProjectReviewEntryChangedEvent,
   TaskCompletedEvent,
+  TaskDueSoonEvent,
   TimesheetSubmittedEvent,
   TaskReviewRequestedEvent,
   ProjectManagerChangedEvent,

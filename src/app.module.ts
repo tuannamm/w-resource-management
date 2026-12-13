@@ -3,6 +3,7 @@ import {
   TaskPersistenceRepository,
   TaskCounterPersistenceRepository,
 } from './infrastructure/persistence/mongoose/task-persistence.entity';
+import { TaskDueReminderPersistenceRepository } from './infrastructure/persistence/mongoose/task-due-reminder-persistence.entity';
 import {
   TimeEntryPersistenceRepository,
   TimesheetPersistenceRepository,
@@ -56,6 +57,7 @@ import {
 } from './application/time-tracking/ports';
 import {
   AUTHORIZATION_CHECKER,
+  COMMAND_INBOX_STORE,
   LIST_VIEW_PROJECTOR,
   PROJECT_LIST_VIEW_READER,
   PROJECT_REPOSITORY,
@@ -102,6 +104,7 @@ import { DiscoveredAuthorizationChecker } from './infrastructure/authorization.c
 import {
   RESOURCE_INTEGRATION_EVENTS,
   TaskCompletedEvent,
+  taskDueSoonEvent,
 } from './infrastructure/events';
 import {
   MongoProjectListViewRepository,
@@ -110,6 +113,13 @@ import {
 import { MongoListViewProjector } from './infrastructure/persistence/mongoose/list-views/mongo-list-view.projector';
 import { MongoProjectRepository } from './infrastructure/persistence/mongoose/project.repository';
 import { MongoTaskRepository } from './infrastructure/persistence/mongoose/task.repository';
+import {
+  MongoCommandInboxStore,
+  MongoDueSoonTaskReader,
+  MongoTaskDueReminderStore,
+} from './infrastructure/persistence/mongoose/task-due-reminder.repository';
+import { ScanDueSoonTasksHandler } from './application/commands/scan-due-soon-tasks.handler';
+import { TaskCommandsController } from './presentation/commands/task-commands.controller';
 import { ListProjectActivitiesHandler } from './presentation/cqrs/project-activities';
 import { ResourceCqrsHandlers } from './presentation/cqrs/resource.handlers';
 import { ApprovalEventsController } from './presentation/events/approval-events.controller';
@@ -242,6 +252,10 @@ export class AppModule {
             collection: 'task_counters',
           },
           {
+            repository: TaskDueReminderPersistenceRepository,
+            collection: 'task_due_reminders',
+          },
+          {
             repository: TimeEntryPersistenceRepository,
             collection: 'time_entries',
           },
@@ -312,6 +326,7 @@ export class AppModule {
         ApprovalEventsController,
         UserEventsController,
         TypeEventsController,
+        TaskCommandsController,
       ],
       providers: [
         ...typeCatalogProviders(
@@ -621,6 +636,39 @@ export class AppModule {
           },
         },
         ...ResourceCqrsHandlers,
+        {
+          provide: COMMAND_INBOX_STORE,
+          inject: [getDatabaseConnectionToken()],
+          useFactory: (connection: DatabaseConnection) =>
+            new MongoCommandInboxStore(connection),
+        },
+        {
+          provide: ScanDueSoonTasksHandler,
+          inject: [
+            getDatabaseConnectionToken(),
+            UnitOfWork,
+            EventBus,
+            RESOURCE_CLOCK,
+            RESOURCE_IDS,
+          ],
+          useFactory: (
+            connection: DatabaseConnection,
+            uow: UnitOfWork,
+            eventBus: EventBus,
+            clock: ResourceClock,
+            ids: { next(): string },
+          ) =>
+            new ScanDueSoonTasksHandler(
+              new MongoDueSoonTaskReader(connection, uow),
+              new MongoTaskDueReminderStore(connection, uow),
+              {
+                publish: (data) => eventBus.publish(taskDueSoonEvent(data)),
+              },
+              uow,
+              clock,
+              ids,
+            ),
+        },
       ],
     };
   }

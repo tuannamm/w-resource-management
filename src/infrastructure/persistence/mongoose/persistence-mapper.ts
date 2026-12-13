@@ -18,6 +18,8 @@ export function fromDocument<T>(document: any): T {
     taskLockSeq: _taskLockSeq,
     writeLockSeq: _writeLockSeq,
     budgetSeq: _budgetSeq,
+    lastDueReminderAt: _lastDueReminderAt,
+    dueReminderLockSeq: _dueReminderLockSeq,
     ...rest
   } = document;
   const iso = (value: unknown) =>

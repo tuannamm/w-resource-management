@@ -17,7 +17,7 @@ beforeAll(async () => {
   infra = await acquireTestInfra({
     project: 'w-resource-management',
     suite,
-    services: ['approval-flow', 'list-views', 'type-catalog'].some((name) =>
+    services: ['approval-flow', 'list-views', 'type-catalog', 'task-due-soon'].some((name) =>
       suite.startsWith(name),
     )
       ? ['mongo', 'rabbitmq']

@@ -76,6 +76,12 @@ export class TaskPersistenceEntity {
 
   @Field({ type: Date })
   deletedAt!: Date;
+
+  @Field({ type: Date })
+  lastDueReminderAt!: Date;
+
+  @Field({ type: Number })
+  dueReminderLockSeq!: number;
 }
 
 export class TaskPersistenceRepository extends MongoDBRepository<TaskPersistenceEntity> {

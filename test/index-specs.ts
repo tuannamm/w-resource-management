@@ -674,6 +674,33 @@ export const RESOURCE_MANAGEMENT_TEST_INDEXES: readonly TestIndexSpec[] = [
       expiresAt: 1
     },
     options: {}
+  },
+  {
+    collection: 'task_due_reminders',
+    keys: {
+      taskId: 1,
+      dueDate: 1,
+      daysLeft: 1
+    },
+    options: {
+      unique: true
+    }
+  },
+  {
+    collection: 'tasks',
+    keys: {
+      deletedAt: 1,
+      dueDate: 1,
+      _id: 1,
+      status: 1
+    },
+    options: {
+      partialFilterExpression: {
+        dueDate: {
+          $type: 'string'
+        }
+      }
+    }
   }
 ];
 
