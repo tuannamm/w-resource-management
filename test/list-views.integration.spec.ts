@@ -384,9 +384,17 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
       }),
     );
     await commandBus.execute(new AssignTaskCommand(pm1, t2.id, mem1Id));
-    await commandBus.execute(
+    const moved = await commandBus.execute(
       new ChangeTaskStatusCommand(mem1, t1.id, 'in_progress'),
     );
+    for (const query of [
+      new ListTasksQuery(mem1, p1.id, { status: 'in_progress' }),
+      new ListMyTasksQuery(mem1, { status: 'in_progress' }),
+    ]) {
+      expect((await queryBus.execute(query)).items).toMatchObject([
+        { id: t1.id, version: moved.version, canChangeStatus: true },
+      ]);
+    }
     await commandBus.execute(
       new ChangeTaskStatusCommand(mem1, t1.id, 'in_review'),
     );

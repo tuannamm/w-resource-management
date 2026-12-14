@@ -135,7 +135,7 @@ export function toProjectListItem(
   };
 }
 
-export function toTaskListItem(record: TaskListViewRecord): TaskListItem {
+export function toTaskListItem(record: TaskListViewRecord): Omit<TaskListItem, 'version' | 'canChangeStatus'> {
   const {
     participantIds: _participantIds,
     sourceVersion: _sourceVersion,

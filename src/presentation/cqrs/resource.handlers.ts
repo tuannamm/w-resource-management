@@ -258,14 +258,20 @@ export class NestListTasksHandler extends ListTasksHandler {
   constructor(
     @Inject(PROJECT_LIST_VIEW_READER) projectViews: ProjectListViewReader,
     @Inject(TASK_LIST_VIEW_READER) taskViews: TaskListViewReader,
+    @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
+    @Inject(TASK_REPOSITORY) tasks: TaskRepository,
   ) {
-    super(projectViews, taskViews);
+    super(projectViews, taskViews, projects, tasks);
   }
 }
 @QueryHandler(ListMyTasksQuery)
 export class NestListMyTasksHandler extends ListMyTasksHandler {
-  constructor(@Inject(TASK_LIST_VIEW_READER) taskViews: TaskListViewReader) {
-    super(taskViews);
+  constructor(
+    @Inject(TASK_LIST_VIEW_READER) taskViews: TaskListViewReader,
+    @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
+    @Inject(TASK_REPOSITORY) tasks: TaskRepository,
+  ) {
+    super(taskViews, projects, tasks);
   }
 }
 @QueryHandler(GetTaskQuery)

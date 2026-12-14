@@ -452,8 +452,8 @@ function setup() {
         { run: (fn) => fn() },
         listViewProjector,
       ),
-      ListTasks: new ListTasksHandler(projectViews, taskViews),
-      ListMyTasks: new ListMyTasksHandler(taskViews),
+      ListTasks: new ListTasksHandler(projectViews, taskViews, projectRepo, taskRepo),
+      ListMyTasks: new ListMyTasksHandler(taskViews, projectRepo, taskRepo),
       GetTask: new GetTaskHandler(projectRepo, taskRepo),
       CreateTask: new CreateTaskHandler(
         projectRepo,
@@ -958,6 +958,56 @@ describe('resource use-case handlers', () => {
       },
     ]);
   });
+  it('batches permissions across projects and locks viewers, inactive and final tasks', async () => {
+    const { handlers, tasks, taskViewsMap, projectRepo, taskRepo } = setup();
+    const pm = actor('pm');
+    const member = actor('member');
+    const create = async (key: string) => {
+      const project = await handlers.CreateProject.execute(
+        new CreateProjectCommand(pm, { key, name: key, managerId: 'pm' }),
+      );
+      await handlers.AddProjectMember.execute(
+        new AddProjectMemberCommand(pm, project.id, member.userId),
+      );
+      return handlers.CreateTask.execute(
+        new CreateTaskCommand(pm, project.id, { title: key, assigneeId: member.userId }),
+      );
+    };
+    const active = await create('ACT');
+    const inactive = await create('OLD');
+    await handlers.ArchiveProject.execute(new ArchiveProjectCommand(pm, inactive.projectId));
+    const projectBatch = jest.spyOn(projectRepo, 'findMany');
+    const taskBatch = jest.spyOn(taskRepo, 'findMany');
+    const mine = () => handlers.ListMyTasks.execute({ actor: member, filter: {} });
+    const list = (user: Actor) => handlers.ListTasks.execute({
+      actor: user, projectId: active.projectId, filter: {},
+    });
+    expect((await mine()).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: active.id, canChangeStatus: true }),
+      expect.objectContaining({ id: inactive.id, canChangeStatus: false }),
+    ]));
+    expect(projectBatch).toHaveBeenCalledTimes(1);
+    expect(taskBatch).toHaveBeenCalledTimes(1);
+    expect((await list(actor('viewer', 'projects:read-all'))).items[0].canChangeStatus).toBe(false);
+    const moved = await handlers.ChangeTaskStatus.execute(
+      new ChangeTaskStatusCommand(member, active.id, 'in_progress', active.version),
+    );
+    const row = taskViewsMap.get(active.id)!;
+    row.sourceVersion = active.version;
+    for (const page of [await mine(), await list(member)]) {
+      expect(page.items.find((item) => item.id === active.id)).toMatchObject({
+        version: moved.version, canChangeStatus: true, status: 'in_progress',
+      });
+    }
+    for (const status of ['in_review', 'done'] as const) {
+      row.status = status;
+      tasks.set(active.id, Task.reconstitute({ ...tasks.get(active.id)!, status }));
+      for (const page of [await mine(), await list(pm)]) {
+        expect(page.items.find((item) => item.id === active.id)?.canChangeStatus).toBe(false);
+      }
+    }
+  });
+
   it('ListMyTasksHandler reads assigned tasks scoped by participantIds directly from task_list_view', async () => {
     const { handlers, taskViewsMap } = setup();
     const pm = actor('pm');

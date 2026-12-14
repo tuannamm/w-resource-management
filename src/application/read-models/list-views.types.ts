@@ -96,6 +96,8 @@ export interface TaskListViewRecord {
 }
 
 export interface TaskListItem {
+  version: number;
+  canChangeStatus: boolean;
   type: TypeSummary | null;
   id: string;
   projectId: string;

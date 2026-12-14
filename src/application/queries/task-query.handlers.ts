@@ -1,4 +1,5 @@
-import { canSeeProject } from '../../domain/project/project-access';
+import type { TaskListItem, TaskListViewRecord } from '../read-models/list-views.types';
+import { type Actor, canEditTask, canSeeProject } from '../../domain/project/project-access';
 import type {
   ProjectListViewReader,
   TaskListViewReader,
@@ -17,10 +18,41 @@ import {
   ListMyTasksQuery,
   ListTasksQuery,
 } from './task.queries';
+async function taskListItems(
+  rows: TaskListViewRecord[],
+  actor: Actor,
+  projects: ProjectRepository,
+  tasks: TaskRepository,
+): Promise<TaskListItem[]> {
+  const [projectPage, taskPage] = await Promise.all([
+    projects.findMany([...new Set(rows.map((row) => row.projectId))]),
+    tasks.findMany(rows.map((row) => row.id)),
+  ]);
+  const byProject = new Map(projectPage.map((project) => [project.id, project]));
+  const byTask = new Map(taskPage.map((task) => [task.id, task]));
+  return rows.map((row) => {
+    const project = byProject.get(row.projectId);
+    const task = byTask.get(row.id);
+    return {
+      ...toTaskListItem(row),
+      version: task?.version ?? row.sourceVersion,
+      canChangeStatus:
+        project?.status === 'active' &&
+        task?.projectId === row.projectId &&
+        task.status === row.status &&
+        (task.status === 'todo' || task.status === 'in_progress') &&
+        !row.approval?.pending &&
+        canEditTask(actor, project, task),
+    };
+  });
+}
+
 export class ListTasksHandler {
   constructor(
     private readonly projectViews: ProjectListViewReader,
     private readonly taskViews: TaskListViewReader,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
   ) {}
   async execute({ actor, projectId, filter }: ListTasksQuery) {
     const project = await this.projectViews.findById(projectId);
@@ -37,13 +69,17 @@ export class ListTasksHandler {
     });
     return {
       ...result,
-      items: result.items.map(toTaskListItem),
+      items: await taskListItems(result.items, actor, this.projects, this.tasks),
     };
   }
 }
 
 export class ListMyTasksHandler {
-  constructor(private readonly taskViews: TaskListViewReader) {}
+  constructor(
+    private readonly taskViews: TaskListViewReader,
+    private readonly projects: ProjectRepository,
+    private readonly tasks: TaskRepository,
+  ) {}
   async execute({ actor, filter }: ListMyTasksQuery) {
     const result = await this.taskViews.list({
       ...filter,
@@ -54,7 +90,7 @@ export class ListMyTasksHandler {
     });
     return {
       ...result,
-      items: result.items.map(toTaskListItem),
+      items: await taskListItems(result.items, actor, this.projects, this.tasks),
     };
   }
 }
