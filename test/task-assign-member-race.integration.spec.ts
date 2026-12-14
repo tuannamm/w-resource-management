@@ -183,6 +183,7 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
         }
         return result;
       },
+      findMany: (ids) => repo.findMany(ids),
       findByIdempotency: (actorId, key) => repo.findByIdempotency(actorId, key),
       create: (project) => repo.create(project),
       save: async (project, expectedVersion) => {

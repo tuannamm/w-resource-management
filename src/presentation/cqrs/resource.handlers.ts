@@ -76,11 +76,13 @@ import {
   ListProjectsQuery,
 } from '../../application/queries/project.queries';
 import {
+  GetTaskCustomFieldsBatchHandler,
   GetTaskHandler,
   ListMyTasksHandler,
   ListTasksHandler,
 } from '../../application/queries/task-query.handlers';
 import {
+  GetTaskCustomFieldsBatchQuery,
   GetTaskQuery,
   ListMyTasksQuery,
   ListTasksQuery,
@@ -275,6 +277,15 @@ export class NestGetTaskHandler extends GetTaskHandler {
     super(projects, tasks);
   }
 }
+@QueryHandler(GetTaskCustomFieldsBatchQuery)
+export class NestGetTaskCustomFieldsBatchHandler extends GetTaskCustomFieldsBatchHandler {
+  constructor(
+    @Inject(PROJECT_REPOSITORY) projects: ProjectRepository,
+    @Inject(TASK_REPOSITORY) tasks: TaskRepository,
+  ) {
+    super(projects, tasks);
+  }
+}
 @CommandHandler(CreateTaskCommand)
 export class NestCreateTaskHandler extends CreateTaskHandler {
   constructor(
@@ -400,6 +411,7 @@ export const ResourceCqrsHandlers = [
   NestListTasksHandler,
   NestListMyTasksHandler,
   NestGetTaskHandler,
+  NestGetTaskCustomFieldsBatchHandler,
   NestCreateTaskHandler,
   NestUpdateTaskHandler,
   NestChangeTaskStatusHandler,

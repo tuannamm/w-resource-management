@@ -33,6 +33,11 @@ function setup() {
         ? Project.reconstitute(structuredClone(p))
         : null;
     },
+    findMany: async (ids) =>
+      ids
+        .map((id) => projects.get(id))
+        .filter((p): p is Project => Boolean(p && !p.deletedAt))
+        .map((p) => Project.reconstitute(structuredClone(p))),
     findByIdempotency: async () => null,
     create: async () => undefined,
     save: async () => true,
@@ -45,6 +50,11 @@ function setup() {
       const t = tasks.get(id);
       return t && !t.deletedAt ? Task.reconstitute(structuredClone(t)) : null;
     },
+    findMany: async (ids) =>
+      ids
+        .map((id) => tasks.get(id))
+        .filter((t): t is Task => Boolean(t && !t.deletedAt))
+        .map((t) => Task.reconstitute(structuredClone(t))),
     findByIdempotency: async () => null,
     nextNumber: async () => 1,
     create: async () => undefined,

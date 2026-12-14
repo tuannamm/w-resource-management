@@ -23,3 +23,10 @@ export class GetTaskQuery {
     readonly id: string,
   ) {}
 }
+
+export class GetTaskCustomFieldsBatchQuery {
+  constructor(
+    readonly actor: Actor,
+    readonly taskIds: readonly string[],
+  ) {}
+}

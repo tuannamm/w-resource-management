@@ -285,6 +285,11 @@ function setup() {
       const p = projects.get(id);
       return p && !p.deletedAt ? clone(p) : null;
     },
+    findMany: async (ids) =>
+      ids
+        .map((id) => projects.get(id))
+        .filter((p): p is Project => Boolean(p && !p.deletedAt))
+        .map((p) => clone(p)!),
     findByIdempotency: async (createdBy, key) =>
       clone(
         [...projects.values()].find(
@@ -331,6 +336,11 @@ function setup() {
       const t = tasks.get(id);
       return t && !t.deletedAt ? clone(t) : null;
     },
+    findMany: async (ids) =>
+      ids
+        .map((id) => tasks.get(id))
+        .filter((t): t is Task => Boolean(t && !t.deletedAt))
+        .map((t) => clone(t)!),
     findByIdempotency: async (createdBy, key) =>
       clone(
         [...tasks.values()].find(

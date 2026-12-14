@@ -31,6 +31,7 @@ export interface ProjectTaskLockExpectation {
 
 export interface ProjectRepository {
   find(id: string): Promise<Project | null>;
+  findMany(ids: readonly string[]): Promise<Project[]>;
   findByIdempotency(actorId: string, key: string): Promise<Project | null>;
   create(project: Project): Promise<void>;
   save(project: Project, expectedVersion: number): Promise<boolean>;
@@ -43,6 +44,7 @@ export interface ProjectRepository {
 }
 export interface TaskRepository {
   find(id: string): Promise<Task | null>;
+  findMany(ids: readonly string[]): Promise<Task[]>;
   findByIdempotency(actorId: string, key: string): Promise<Task | null>;
   nextNumber(projectId: string): Promise<number>;
   create(task: Task): Promise<void>;

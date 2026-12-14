@@ -30,6 +30,15 @@ export class MongoTaskRepository implements TaskRepository {
       .exec();
     return document ? TaskMapper.toDomain(document) : null;
   }
+  async findMany(ids: readonly string[]): Promise<Task[]> {
+    if (!ids.length) return [];
+    const documents = await this.model
+      .find({ _id: { $in: [...ids] }, deletedAt: null })
+      .session(this.uow?.currentSession() ?? null)
+      .lean()
+      .exec();
+    return documents.map(TaskMapper.toDomain);
+  }
   async findByIdempotency(actorId: string, key: string): Promise<Task | null> {
     const document = await this.model
       .findOne({ createdBy: actorId, idempotencyKey: key })

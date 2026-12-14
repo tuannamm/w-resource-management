@@ -15,6 +15,7 @@ import {
   UpdateTaskCommand,
 } from '../../application/commands/task.commands';
 import {
+  GetTaskCustomFieldsBatchQuery,
   GetTaskQuery,
   ListMyTasksQuery,
   ListTasksQuery,
@@ -24,6 +25,7 @@ import {
   ListMyTasksInput,
   CreateTaskInput,
   GetTaskInput,
+  BatchTaskCustomFieldsInput,
   UpdateTaskInput,
   ChangeTaskStatusInput,
   AssignTaskInput,
@@ -67,6 +69,15 @@ export class TaskController {
   @MessagePattern('resource.tasks.get')
   getTask(@Payload() input: GetTaskInput, @CurrentActor() actor: GatewayActor) {
     return this.queries.execute(new GetTaskQuery(actor, input.taskId));
+  }
+  @MessagePattern('resource.tasks.customFields.batch')
+  getTaskCustomFieldsBatch(
+    @Payload() input: BatchTaskCustomFieldsInput,
+    @CurrentActor() actor: GatewayActor,
+  ) {
+    return this.queries.execute(
+      new GetTaskCustomFieldsBatchQuery(actor, input.taskIds),
+    );
   }
   @MessagePattern('resource.tasks.update')
   updateTask(

@@ -23,7 +23,13 @@ it('uses the current transaction session for the task/project reads, manager loc
   const updateMany = jest.fn(() => ({
     exec: async () => ({ modifiedCount: 1 }),
   }));
+  const findQuery = {
+    session: jest.fn().mockReturnThis(),
+    lean: jest.fn().mockReturnThis(),
+    exec: jest.fn().mockResolvedValue([]),
+  };
   const model = {
+    find: jest.fn(() => findQuery),
     findOne: jest.fn(() => query),
     create: jest.fn(async () => undefined),
     countDocuments: jest.fn(() => countQuery),
@@ -45,8 +51,10 @@ it('uses the current transaction session for the task/project reads, manager loc
   const tasks = new MongoTaskRepository(connection, uow);
   const projects = new MongoProjectRepository(connection, uow);
   await tasks.find('task');
+  await tasks.findMany(['task']);
   await tasks.findByIdempotency('actor-1', 'key-1');
   await projects.find('project');
+  await projects.findMany(['project']);
   await projects.findByIdempotency('actor-1', 'key-2');
   expect(query.session.mock.calls).toEqual([
     [session],
@@ -54,6 +62,7 @@ it('uses the current transaction session for the task/project reads, manager loc
     [session],
     [session],
   ]);
+  expect(findQuery.session.mock.calls).toEqual([[session], [session]]);
   await projects.create(
     Project.reconstitute({ id: 'project-new', key: 'PRJ', version: 1 } as any),
   );

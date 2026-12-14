@@ -28,6 +28,15 @@ export class MongoProjectRepository implements ProjectRepository {
       .exec();
     return document ? ProjectMapper.toDomain(document) : null;
   }
+  async findMany(ids: readonly string[]): Promise<Project[]> {
+    if (!ids.length) return [];
+    const documents = await this.model
+      .find({ _id: { $in: [...ids] }, deletedAt: null })
+      .session(this.uow?.currentSession() ?? null)
+      .lean()
+      .exec();
+    return documents.map(ProjectMapper.toDomain);
+  }
   async findByIdempotency(
     actorId: string,
     key: string,

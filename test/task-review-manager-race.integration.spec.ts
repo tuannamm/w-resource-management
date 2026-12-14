@@ -188,6 +188,7 @@ describe('F1 regression: concurrent task review request vs setManager race (real
         }
         return result;
       },
+      findMany: (ids) => repo.findMany(ids),
       findByIdempotency: (actorId, key) => repo.findByIdempotency(actorId, key),
       create: (project) => repo.create(project),
       save: (project, expectedVersion) => repo.save(project, expectedVersion),

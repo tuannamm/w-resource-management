@@ -70,6 +70,11 @@ function setup() {
   });
   const projects: ProjectRepository = {
     find: jest.fn(async () => Project.reconstitute(structuredClone(project))),
+    findMany: jest.fn(async (ids) =>
+      ids.includes(project.id)
+        ? [Project.reconstitute(structuredClone(project))]
+        : [],
+    ),
     findByIdempotency: jest.fn(),
     create: jest.fn(),
     save: jest.fn(async () => true),
@@ -79,6 +84,9 @@ function setup() {
   };
   const tasks: TaskRepository = {
     find: jest.fn(async () => Task.reconstitute(structuredClone(task))),
+    findMany: jest.fn(async (ids) =>
+      ids.includes(task.id) ? [Task.reconstitute(structuredClone(task))] : [],
+    ),
     findByIdempotency: jest.fn(),
     create: jest.fn(),
     save: jest.fn(async () => true),

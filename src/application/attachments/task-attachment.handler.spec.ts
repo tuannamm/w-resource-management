@@ -125,6 +125,9 @@ function setup(
     find: jest.fn(async (id) =>
       project && project.id === id && !project.deletedAt ? project : null,
     ),
+    findMany: jest.fn(async (ids) =>
+      project && ids.includes(project.id) && !project.deletedAt ? [project] : [],
+    ),
     findByIdempotency: jest.fn(),
     create: jest.fn(),
     save: jest.fn(),
@@ -136,6 +139,9 @@ function setup(
   const tasks: TaskRepository = {
     find: jest.fn(async (id) =>
       task && task.id === id && !task.deletedAt ? task : null,
+    ),
+    findMany: jest.fn(async (ids) =>
+      task && ids.includes(task.id) && !task.deletedAt ? [task] : [],
     ),
     findByIdempotency: jest.fn(),
     nextNumber: jest.fn(),

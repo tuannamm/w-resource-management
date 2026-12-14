@@ -1,5 +1,9 @@
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
+  IsArray,
   IsBoolean,
   IsIn,
   IsString,
@@ -8,6 +12,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import {
+  IsNonBlank,
   OptionalField,
   IsUuidV4,
   RequireAtLeastOne,
@@ -66,6 +71,15 @@ export class CreateTaskInput extends TaskCreateDto {
 }
 export class GetTaskInput {
   @IsUuidV4() taskId: string;
+}
+export class BatchTaskCustomFieldsInput {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @IsNonBlank({ each: true })
+  taskIds: string[];
 }
 @RequireAtLeastOne(
   'title',

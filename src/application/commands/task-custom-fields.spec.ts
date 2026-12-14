@@ -42,6 +42,7 @@ function world() {
   const stored = new Map<string, Task>();
   const tasks: TaskRepository = {
     find: async (id) => { const t = stored.get(id); return t ? Task.reconstitute(t.toSnapshot()) : null; },
+    findMany: async (ids) => ids.map((id) => stored.get(id)).filter((t): t is Task => Boolean(t && !t.deletedAt)).map((t) => Task.reconstitute(t.toSnapshot())),
     findByIdempotency: async () => null,
     create: async (task) => { stored.set(task.id, task); },
     save: async (task) => { stored.set(task.id, Task.reconstitute(task.toSnapshot())); return true; },
