@@ -11,3 +11,4 @@ export const TASK_TYPE_REPOSITORY = Symbol('TASK_TYPE_REPOSITORY');
 export const PROJECT_TYPE_CATALOG = Symbol('PROJECT_TYPE_CATALOG');
 export const TASK_TYPE_CATALOG = Symbol('TASK_TYPE_CATALOG');
 export const COMMAND_INBOX_STORE = Symbol('COMMAND_INBOX_STORE');
+export const FILE_STORAGE = Symbol('FILE_STORAGE');

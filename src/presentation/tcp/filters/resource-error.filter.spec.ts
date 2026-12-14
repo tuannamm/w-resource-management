@@ -3,7 +3,10 @@ import { DatabaseError } from '@lib-infrastructure/database';
 import { PaginationError } from '@lib-infrastructure/pagination';
 import { type ArgumentsHost } from '@nestjs/common';
 import { firstValueFrom } from 'rxjs';
-import { ApplicationError } from '../../../application/errors/application-error';
+import {
+  ApplicationError,
+  FileStorageError,
+} from '../../../application/errors/application-error';
 import { DomainError } from '../../../domain/errors/domain-error';
 import { ResourceErrorFilter, rpcError } from './resource-error.filter';
 
@@ -47,6 +50,38 @@ describe('resource RPC errors', () => {
       details: { id: '1' },
     });
   });
+
+  it.each([
+    [422, 'FILE_TOO_LARGE', 'File exceeds limit', { maxSizeBytes: 26214400 }],
+    [410, 'FILE_UPLOAD_EXPIRED', 'Upload expired', undefined],
+    [409, 'FILE_OWNER_DELETED', 'Owner was deleted', undefined],
+    [409, 'FILE_UPLOAD_MISSING', 'Missing upload', undefined],
+    [404, 'FILE_NOT_FOUND', 'File not found', undefined],
+    [503, 'SERVICE_UNAVAILABLE', 'File storage service unavailable', undefined],
+  ])(
+    'preserves FileStorageError(%s, %s) through rpcError and ResourceErrorFilter',
+    async (statusCode, code, message, details) => {
+      const error = new FileStorageError(statusCode, code, message, details);
+      expect(rpcError(error)).toEqual({
+        statusCode,
+        code,
+        message,
+        ...(details ? { details } : {}),
+      });
+      jest.spyOn(console, 'warn').mockImplementation();
+      const host = {
+        switchToRpc: () => ({ getData: () => ({}), getContext: () => ({}) }),
+      } as unknown as ArgumentsHost;
+      await expect(
+        firstValueFrom(new ResourceErrorFilter().catch(error, host)),
+      ).rejects.toEqual({
+        statusCode,
+        code,
+        message,
+        ...(details ? { details } : {}),
+      });
+    },
+  );
 
   it('maps a used idempotency key to 409', () => {
     expect(

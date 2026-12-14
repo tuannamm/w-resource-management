@@ -3,7 +3,10 @@ import {
   createGatewayErrorFilter,
   statusFromTable,
 } from '@lib-infrastructure/gateway-rpc/worker';
-import { ApplicationError } from '../../../application/errors/application-error';
+import {
+  ApplicationError,
+  FileStorageError,
+} from '../../../application/errors/application-error';
 import { DomainError } from '../../../domain/errors/domain-error';
 import type { GatewayRpcError } from '@lib-infrastructure/gateway-rpc';
 
@@ -59,6 +62,13 @@ export function rpcError(error: unknown): GatewayRpcError | undefined {
     };
   if (error instanceof DatabaseError)
     return { statusCode: 503, code: error.code, message: error.message };
+  if (error instanceof FileStorageError)
+    return {
+      statusCode: error.statusCode,
+      code: error.code,
+      message: error.message,
+      ...(error.details ? { details: error.details } : {}),
+    };
   if (error instanceof ApplicationError)
     return {
       statusCode: statusFromTable(APPLICATION_STATUS)(error.code),

@@ -58,6 +58,7 @@ import {
 import {
   AUTHORIZATION_CHECKER,
   COMMAND_INBOX_STORE,
+  FILE_STORAGE,
   LIST_VIEW_PROJECTOR,
   PROJECT_LIST_VIEW_READER,
   PROJECT_REPOSITORY,
@@ -101,6 +102,9 @@ import { MongoDashboardSnapshotReader } from './infrastructure/persistence/mongo
 import { DashboardController } from './presentation/tcp/dashboard.controller';
 import { DiscoveredActivityLogClient } from './infrastructure/activity-log.client';
 import { DiscoveredAuthorizationChecker } from './infrastructure/authorization.client';
+import { DiscoveredFileStorageClient } from './infrastructure/file-storage.client';
+import type { FileStoragePort } from './application/ports/file-storage.ports';
+import { TaskAttachmentHandler } from './application/attachments/task-attachment.handler';
 import {
   RESOURCE_INTEGRATION_EVENTS,
   TaskCompletedEvent,
@@ -129,6 +133,7 @@ import { MemberController } from './presentation/tcp/member.controller';
 import { ProjectController } from './presentation/tcp/project.controller';
 import { ResourceController } from './presentation/tcp/resource.controller';
 import { TaskController } from './presentation/tcp/task.controller';
+import { TaskAttachmentController } from './presentation/tcp/task-attachment.controller';
 import { TimeTrackingModule } from './time-tracking.module';
 import {
   ProjectReviewRepository,
@@ -320,6 +325,7 @@ export class AppModule {
         ResourceController,
         ProjectController,
         TaskController,
+        TaskAttachmentController,
         TypeController,
         MemberController,
         DashboardController,
@@ -484,6 +490,19 @@ export class AppModule {
           },
         },
         DiscoveredActivityLogClient,
+        {
+          provide: FILE_STORAGE,
+          useClass: DiscoveredFileStorageClient,
+        },
+        {
+          provide: TaskAttachmentHandler,
+          inject: [PROJECT_REPOSITORY, TASK_REPOSITORY, FILE_STORAGE],
+          useFactory: (
+            projects: ProjectRepository,
+            tasks: TaskRepository,
+            files: FileStoragePort,
+          ) => new TaskAttachmentHandler(projects, tasks, files),
+        },
         {
           provide: DashboardSnapshotHandler,
           inject: [

@@ -17,3 +17,15 @@ export class ApplicationError extends Error {
     this.name = 'ApplicationError';
   }
 }
+
+export class FileStorageError extends Error {
+  constructor(
+    readonly statusCode: number,
+    readonly code: string,
+    message: string,
+    readonly details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = 'FileStorageError';
+  }
+}

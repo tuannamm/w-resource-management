@@ -12,10 +12,18 @@ import {
 } from '@lib-infrastructure/gateway-rpc/worker';
 import { ProjectController } from '../project.controller';
 import { TaskController } from '../task.controller';
+import { TaskAttachmentController } from '../task-attachment.controller';
 import { MemberController } from '../member.controller';
 import { ResourceController } from '../resource.controller';
 import { TimeTrackingController } from '../time-tracking/time-tracking.controller';
 import * as inputs from './inputs';
+import {
+  ConfirmTaskAttachmentInput,
+  DeleteTaskAttachmentInput,
+  GetTaskAttachmentUrlInput,
+  ListTaskAttachmentsInput,
+  PrepareTaskAttachmentInput,
+} from './task-attachment.dto';
 import { TypeController } from '../type.controller';
 import {
   CreateTypeInput,
@@ -66,6 +74,7 @@ const id = '00000000-0000-4000-8000-000000000001';
 const controllers = [
   ProjectController,
   TaskController,
+  TaskAttachmentController,
   MemberController,
   ResourceController,
   TimeTrackingController,
@@ -102,6 +111,11 @@ const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
   'resource.tasks.changeStatus': ChangeTaskStatusInput,
   'resource.tasks.assign': AssignTaskInput,
   'resource.tasks.delete': DeleteTaskInput,
+  'resource.tasks.attachments.prepare': PrepareTaskAttachmentInput,
+  'resource.tasks.attachments.confirm': ConfirmTaskAttachmentInput,
+  'resource.tasks.attachments.list': ListTaskAttachmentsInput,
+  'resource.tasks.attachments.url': GetTaskAttachmentUrlInput,
+  'resource.tasks.attachments.delete': DeleteTaskAttachmentInput,
   'resource.projects.members.list': ListMembersInput,
   'resource.projects.members.add': AddMemberInput,
   'resource.projects.members.remove': RemoveMemberInput,
