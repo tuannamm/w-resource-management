@@ -3,7 +3,7 @@ import { CommandHandler, EventBus, QueryHandler } from '@nestjs/cqrs';
 import { CommandBus } from '@lib-infrastructure/events';
 import {
   CreateApprovalRequestCommand,
-  ReassignApproversCommand,
+  UpdateParticipantsCommand,
 } from '../../infrastructure/commands';
 import { UnitOfWork } from '@lib-infrastructure/database';
 import {
@@ -196,10 +196,15 @@ export class NestSetProjectManagerHandler extends SetProjectManagerHandler {
         publish: async (data, scopeRevision) => {
           await eventBus.publish(new ProjectManagerChangedEvent(data));
           commandBus.send(
-            new ReassignApproversCommand({
-              scope: { projectId: data.projectId, label: data.projectName },
-              scopeRevision,
-              approvers: [data.managerId],
+            new UpdateParticipantsCommand({
+              scope: {
+                type: 'project',
+                id: data.projectId,
+                label: data.projectName,
+              },
+              revision: scopeRevision,
+              role: 'projectManager',
+              userIds: [data.managerId],
             }),
           );
         },
@@ -350,14 +355,17 @@ export class NestChangeTaskStatusHandler extends ChangeTaskStatusHandler {
       clock,
       uow,
       {
-        publish: async (data, scopeRevision) => {
+        publish: async (data) => {
           await eventBus.publish(new TaskReviewRequestedEvent(data));
           commandBus.send(
             new CreateApprovalRequestCommand({
               subject: { type: 'task', id: data.taskId, label: data.taskTitle },
-              scope: { projectId: data.projectId, label: data.projectName },
-              scopeRevision,
-              approvers: [data.managerId],
+              scope: {
+                type: 'project',
+                id: data.projectId,
+                label: data.projectName,
+              },
+              participants: { projectManager: [data.managerId] },
             }),
           );
         },

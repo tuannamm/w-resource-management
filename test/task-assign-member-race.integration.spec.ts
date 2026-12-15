@@ -28,7 +28,7 @@ import type {
 } from '../src/application/ports/resource.ports';
 import {
   CreateApprovalRequestCommand,
-  ReassignApproversCommand,
+  UpdateParticipantsCommand,
 } from '../src/infrastructure/commands';
 import { RESOURCE_INTEGRATION_EVENTS } from '../src/infrastructure/events';
 import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoose/project.repository';
@@ -74,7 +74,7 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
         EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
         CommandPublishModule.forFeature([
           CreateApprovalRequestCommand,
-          ReassignApproversCommand,
+          UpdateParticipantsCommand,
         ]),
       ],
     }).compile();

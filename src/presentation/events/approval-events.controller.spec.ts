@@ -15,6 +15,8 @@ import {
   ApprovalRequestApprovedData,
   ApprovalRequestCreatedData,
   ApprovalRequestRejectedData,
+  ApprovalRequestChangesRequestedData,
+  ApprovalRequestWithdrawnData,
 } from './approval-events.controller';
 
 describe('ApprovalEventsController', () => {
@@ -64,6 +66,7 @@ describe('ApprovalEventsController', () => {
       scope: { projectId: 'proj-1', label: 'Extra scope ignored' },
       requestedBy: { type: 'user', id: 'u-1' },
       decidedBy: 'pm-1',
+      decidedAt: '2026-12-08T10:00:00.000Z',
       note: 'Approved',
       auto: true,
     });
@@ -81,6 +84,7 @@ describe('ApprovalEventsController', () => {
       requestId: 'req-2',
       subject: { type: 'timesheet', id: 'ts-1', label: 'Ignored' },
       decidedBy: 'senior-1',
+      decidedAt: '2026-12-08T10:00:00.000Z',
       note: 'Fix hours',
     });
     expect(
@@ -94,6 +98,7 @@ describe('ApprovalEventsController', () => {
       requestId: '',
       subject: { type: 'task', id: '' },
       decidedBy: ' ',
+      decidedAt: '2026-12-08T10:00:00.000Z',
     });
     expect(
       validateSync(invalid, {
@@ -117,7 +122,7 @@ describe('ApprovalEventsController', () => {
       id: 'ev-0',
       type: 'approval_request',
       action: 'created',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: '2026-12-08T09:55:00.000Z',
       correlationId: 'corr-0',
@@ -139,7 +144,7 @@ describe('ApprovalEventsController', () => {
       id: 'ev-0-ts',
       type: 'approval_request',
       action: 'created',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: '2026-12-08T09:56:00.000Z',
       correlationId: 'corr-0-ts',
@@ -156,7 +161,7 @@ describe('ApprovalEventsController', () => {
       id: 'ev-1',
       type: 'approval_request',
       action: 'approved',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: '2026-12-08T10:00:00.000Z',
       correlationId: 'corr-1',
@@ -165,6 +170,7 @@ describe('ApprovalEventsController', () => {
         requestId: 'req-1',
         subject: { type: 'task', id: 'task-1' },
         decidedBy: 'pm-1',
+        decidedAt: '2026-12-08T10:00:00.000Z',
         note: 'Great',
         auto: false,
       },
@@ -174,7 +180,7 @@ describe('ApprovalEventsController', () => {
       id: 'ev-2',
       type: 'approval_request',
       action: 'rejected',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: '2026-12-08T10:05:00.000Z',
       correlationId: 'corr-2',
@@ -183,6 +189,7 @@ describe('ApprovalEventsController', () => {
         requestId: 'req-2',
         subject: { type: 'timesheet', id: 'ts-1' },
         decidedBy: 'senior-1',
+        decidedAt: '2026-12-08T10:05:00.000Z',
         note: 'Missing entry',
       },
     } as ConsumedEnvelope<ApprovalRequestRejectedData>);
@@ -205,4 +212,69 @@ describe('ApprovalEventsController', () => {
       note: 'Missing entry',
     });
   });
+});
+
+it.each(['changes_requested', 'withdrawn'] as const)(
+  'routes %s with its payload timestamp',
+  async (action) => {
+    const execute = jest.fn(async () => 'applied' as const);
+    const controller = new ApprovalEventsController({
+      execute,
+    } as unknown as ApplyApprovalDecisionHandler);
+    const at = '2026-12-08T10:00:00.000Z';
+    const common = { requestId: 'r', subject: { type: 'task', id: 't' } };
+    if (action === 'changes_requested') {
+      const data = plainToInstance(ApprovalRequestChangesRequestedData, {
+        ...common,
+        decidedBy: 'reviewer',
+        decidedAt: at,
+        note: 'Edit',
+      });
+      expect(validateSync(data)).toHaveLength(0);
+      await controller.onChangesRequested({
+        data,
+      } as ConsumedEnvelope<ApprovalRequestChangesRequestedData>);
+    } else {
+      const data = plainToInstance(ApprovalRequestWithdrawnData, {
+        ...common,
+        withdrawnBy: 'requester',
+        withdrawnAt: at,
+      });
+      expect(validateSync(data)).toHaveLength(0);
+      await controller.onWithdrawn({
+        data,
+      } as ConsumedEnvelope<ApprovalRequestWithdrawnData>);
+    }
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: action,
+        requestId: 'r',
+        occurredAt: at,
+      }),
+    );
+  },
+);
+
+it('rejects blank changes notes and invalid withdrawal timestamps', () => {
+  expect(
+    validateSync(
+      plainToInstance(ApprovalRequestChangesRequestedData, {
+        requestId: 'r',
+        subject: { type: 'task', id: 't' },
+        decidedBy: 'u',
+        decidedAt: '2026-12-08T10:00:00.000Z',
+        note: ' ',
+      }),
+    ).map((error) => error.property),
+  ).toContain('note');
+  expect(
+    validateSync(
+      plainToInstance(ApprovalRequestWithdrawnData, {
+        requestId: 'r',
+        subject: { type: 'task', id: 't' },
+        withdrawnBy: 'u',
+        withdrawnAt: 'invalid',
+      }),
+    ).map((error) => error.property),
+  ).toContain('withdrawnAt');
 });

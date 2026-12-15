@@ -10,6 +10,8 @@ const VALID_STATUSES = new Set<ApprovalRequestStatus>([
   'pending',
   'approved',
   'rejected',
+  'changes_requested',
+  'withdrawn',
   'not_found',
 ]);
 

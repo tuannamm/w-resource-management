@@ -5,6 +5,6 @@ export {
   CreateApprovalRequestData,
 } from './create-approval-request.command';
 export {
-  ReassignApproversCommand,
-  ReassignApproversData,
-} from './reassign-approvers.command';
+  UpdateParticipantsCommand,
+  UpdateParticipantsData,
+} from './update-participants.command';

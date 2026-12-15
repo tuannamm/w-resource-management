@@ -109,7 +109,7 @@ export class Task {
     Object.assign(this, { deletedAt: now });
   }
   applyDecision(
-    decision: 'approved' | 'rejected',
+    decision: 'approved' | 'rejected' | 'changes_requested' | 'withdrawn',
     reviewedBy: string,
     reviewedAt: string,
     note?: string,

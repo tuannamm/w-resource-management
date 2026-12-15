@@ -255,6 +255,12 @@ export class ProjectSettlementHandler {
           at,
           input.note,
         );
+      } else if (
+        input.decision === 'changes_requested' ||
+        input.decision === 'withdrawn'
+      ) {
+        await this.budget.release(input.requestId);
+        project.returnFromReview(project.reviewRound);
       } else {
         await this.budget.release(input.requestId);
         project.markReviewRejected(
@@ -280,7 +286,7 @@ export class ProjectSettlementHandler {
       };
       if (input.decision === 'approved')
         await this.events.approved({ ...data, settledMinutes });
-      else
+      else if (input.decision === 'rejected')
         await this.events.rejected({
           ...data,
           reason: input.note!,
@@ -331,7 +337,8 @@ export class ProjectSettlementHandler {
   /** Called by the shared cleanup job only after authoritative status lookup. */
   async reconcile(
     requestId: string,
-    status: 'approved' | 'rejected' | 'not_found',
+    status:
+      'approved' | 'rejected' | 'changes_requested' | 'withdrawn' | 'not_found',
   ): Promise<boolean> {
     const reservation = await this.budget.reservation(requestId);
     if (!reservation || reservation.toSnapshot().subjectType !== 'project')
@@ -348,6 +355,17 @@ export class ProjectSettlementHandler {
       if (reservation.status !== 'held') return false;
       return this.uow.run(async () =>
         Boolean(await this.budget.commit(requestId)),
+      );
+    }
+    if (status === 'changes_requested' || status === 'withdrawn') {
+      return (
+        (await this.decide({
+          subject: { type: 'project', id: project.id },
+          requestId,
+          decision: status,
+          decidedBy: 'system:reservation-cleanup',
+          occurredAt: this.clock.now().toISOString(),
+        })) === 'applied'
       );
     }
     // The note is shown as-is on the project page and in the notification.

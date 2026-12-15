@@ -337,6 +337,11 @@ export class Project {
       },
     });
   }
+  returnFromReview(round: number): void {
+    this.requireReview(round);
+    Object.assign(this, { status: 'active' });
+    delete (this as { decision?: unknown }).decision;
+  }
   recordDecision(requestId: string): void {
     Object.assign(this, {
       decidedRequestIds: [...(this.decidedRequestIds ?? []), requestId],

@@ -60,7 +60,7 @@ describe('calendar and timesheet domain', () => {
     (from) => {
       const allowed = {
         draft: ['submitted'],
-        submitted: ['approved', 'rejected'],
+        submitted: ['approved', 'rejected', 'draft'],
         approved: ['submitted'],
         rejected: ['submitted'],
       };

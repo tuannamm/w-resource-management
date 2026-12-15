@@ -206,3 +206,21 @@ it('keeps nonpositive budget guards distinct from held reservations', () => {
   expect(committed.id).toBe('request');
   expect(committed.settle('committed')).toBeNull();
 });
+
+it('returns a submitted project to active only for its current review round', () => {
+  const project = Project.reconstitute({
+    id: 'project-return',
+    name: 'Return',
+    managerId: 'pm',
+    status: 'submitted',
+    reviewRound: 2,
+    version: 3,
+    deletedAt: null,
+  });
+  expect(() => project.returnFromReview(1)).toThrow();
+  project.returnFromReview(2);
+  project.recordDecision('returned-request');
+  expect(project.status).toBe('active');
+  expect(project.decidedRequestIds).toEqual(['returned-request']);
+  expect(() => project.returnFromReview(2)).toThrow();
+});

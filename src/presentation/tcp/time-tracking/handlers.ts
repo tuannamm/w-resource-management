@@ -78,9 +78,9 @@ export class NestSubmitTimesheetHandler
     commandBus: CommandBus,
   ) {
     super(repository, facts, clock, ids, uow, revisions, {
-      publish: async (data, scopeRevision) => {
+      publish: async (data) => {
         await eventBus.publish(new TimesheetSubmittedEvent(data));
-        // Scope = the project; no named approvers, so anyone holding approvals:decide may decide.
+        // The policy resolves approvers from approvals:decide at decision time.
         commandBus.send(
           new CreateApprovalRequestCommand({
             subject: {
@@ -88,9 +88,12 @@ export class NestSubmitTimesheetHandler
               id: data.timesheetId,
               label: timesheetSubjectLabel(data.projectName, data.weekStart),
             },
-            scope: { projectId: data.projectId, label: data.projectName },
-            scopeRevision,
-            approvers: [],
+            scope: {
+              type: 'project',
+              id: data.projectId,
+              label: data.projectName,
+            },
+            participants: {},
           }),
         );
       },

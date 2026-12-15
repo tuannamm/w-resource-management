@@ -314,6 +314,8 @@ describe('approved timesheet resubmission (RS-D1..RS-D6)', () => {
     [30, 'not_found'],
     [60, 'rejected'],
     [30, 'rejected'],
+    [60, 'changes_requested'],
+    [30, 'withdrawn'],
   ] as const)(
     'recovers a %i-minute round guard only on confirmed %s',
     async (minutes, status) => {

@@ -96,10 +96,28 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
   let inbox: Collection;
 
   async function publishDecisionEvent(
-    action: 'approved' | 'rejected',
+    action:
+      'created' | 'approved' | 'rejected' | 'changes_requested' | 'withdrawn',
     envelope: EventEnvelope<Record<string, unknown>>,
   ): Promise<void> {
     const routingKey = `approval_request.${action}`;
+    if (envelope.type === 'approval_request') {
+      envelope = {
+        ...envelope,
+        version:
+          envelope.action === 'changes_requested' ||
+          envelope.action === 'withdrawn'
+            ? 1
+            : 2,
+        data: {
+          ...envelope.data,
+          decidedAt: envelope.occurredAt,
+          requesterId: 'requester',
+          policy: String((envelope.data.subject as { type: string }).type),
+          scope: { type: 'project', id: 'project', label: 'Project' },
+        },
+      };
+    }
     const body = Buffer.from(
       JSON.stringify({ pattern: routingKey, data: envelope }),
       'utf8',
@@ -348,7 +366,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       envelope: {
         data: {
           subject: { type: 'project', id: p.id, label: 'Project outbox' },
-          approvers: [],
+          participants: {},
         },
       },
     });
@@ -383,7 +401,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: randomUUID(),
       type: 'approval_request',
       action: 'approved',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: new Date().toISOString(),
       correlationId: randomUUID(),
@@ -459,7 +477,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: randomUUID(),
       type: 'approval_request',
       action: 'approved',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: new Date().toISOString(),
       correlationId: randomUUID(),
@@ -606,7 +624,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       actor: { type: 'user', id: memberId },
       pattern: 'approval.create_request',
       target: 'w-manage-approval',
-      version: 1,
+      version: 2,
       correlationId: requestId,
       data: {
         subject: {
@@ -614,9 +632,8 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
           id: submitted.id,
           label: 'Timesheet Timesheet Project tuần 2026-11-30',
         },
-        scope: { projectId: project.id, label: 'Timesheet Project' },
-        scopeRevision: 1,
-        approvers: [],
+        scope: { type: 'project', id: project.id, label: 'Timesheet Project' },
+        participants: {},
       },
     });
     expect(outboxRow!.envelope).toMatchObject({
@@ -653,7 +670,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: rejectEventId,
       type: 'approval_request',
       action: 'rejected',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: rejectedAt,
       correlationId: requestId,
@@ -710,7 +727,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: approveEventId,
       type: 'approval_request',
       action: 'approved',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: approvedAt,
       correlationId: randomUUID(),
@@ -755,7 +772,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: lateRejectId,
       type: 'approval_request',
       action: 'rejected',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: '2026-12-08T12:00:00.000Z',
       correlationId: randomUUID(),
@@ -847,13 +864,12 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       actor: { type: 'user', id: memberId },
       pattern: 'approval.create_request',
       target: 'w-manage-approval',
-      version: 1,
+      version: 2,
       correlationId: reviewReqId,
       data: {
         subject: { type: 'task', id: task.id, label: 'Migrate approvals' },
-        scope: { projectId: project.id, label: 'Resource Migration' },
-        scopeRevision: 1,
-        approvers: [pm1Id],
+        scope: { type: 'project', id: project.id, label: 'Resource Migration' },
+        participants: { projectManager: [pm1Id] },
       },
     });
     expect(reviewEvent).toMatchObject({
@@ -909,14 +925,15 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     expect(reassignCommand?.envelope).toMatchObject({
       source: 'w-resource-management',
       actor: { type: 'user', id: adminId },
-      pattern: 'approval.reassign_approvers',
+      pattern: 'approval.update_participants',
       target: 'w-manage-approval',
       version: 1,
       correlationId: reassignReqId,
       data: {
-        scope: { projectId: project.id, label: 'Resource Migration' },
-        scopeRevision: 2,
-        approvers: [pm2Id],
+        scope: { type: 'project', id: project.id, label: 'Resource Migration' },
+        revision: 2,
+        role: 'projectManager',
+        userIds: [pm2Id],
       },
     });
     expect(managerEvent).toMatchObject({
@@ -948,7 +965,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: taskRejectId,
       type: 'approval_request',
       action: 'rejected',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: taskRejectedAt,
       correlationId: reviewReqId,
@@ -999,7 +1016,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: taskApproveId,
       type: 'approval_request',
       action: 'approved',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: taskApprovedAt,
       correlationId: taskApproveCorrId,
@@ -1072,7 +1089,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: ignoredIds[0],
       type: 'approval_request',
       action: 'approved',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: '2026-12-08T10:35:00.000Z',
       correlationId: randomUUID(),
@@ -1087,7 +1104,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: ignoredIds[1],
       type: 'approval_request',
       action: 'rejected',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: '2026-12-08T10:36:00.000Z',
       correlationId: randomUUID(),
@@ -1103,7 +1120,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
       id: ignoredIds[2],
       type: 'approval_request',
       action: 'rejected',
-      version: 1,
+      version: 2,
       source: 'w-manage-approval',
       occurredAt: '2026-12-08T10:37:00.000Z',
       correlationId: randomUUID(),
@@ -1131,4 +1148,164 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
     expect(await queueCount(queue)).toBe(0);
     expect(await queueCount(dlq)).toBe(0);
   });
+
+  describe.each(['changes_requested', 'withdrawn'] as const)(
+    '%s consumer',
+    (action) => {
+      it.each(['task', 'timesheet', 'project'] as const)(
+        'returns %s, deduplicates delivery and ignores a stale request after resubmission',
+        async (subjectType) => {
+          const actor = {
+            userId: randomUUID(),
+            permissions: new Set<string>(),
+          };
+          const context = <T>(fn: () => Promise<T>) =>
+            RequestContext.run(
+              {
+                requestId: randomUUID(),
+                actor: { type: 'user', id: actor.userId },
+              },
+              fn,
+            );
+          const project = await context(() =>
+            commandBus.execute(
+              new CreateProjectCommand(actor, {
+                typeId: PROJECT_TYPE_ID,
+                key: 'RETURN',
+                name: 'Approval return',
+                managerId: actor.userId,
+              }),
+            ),
+          );
+          const task = await context(() =>
+            commandBus.execute(
+              new CreateTaskCommand(actor, project.id, {
+                typeId: TASK_TYPE_ID,
+                title: 'Return task',
+                assigneeId: actor.userId,
+              }),
+            ),
+          );
+          if (subjectType === 'project') {
+            await connection
+              .collection('tasks')
+              .updateOne({ _id: task.id }, { $set: { status: 'done' } });
+          }
+          if (subjectType === 'timesheet')
+            await seedEntry(project.id, actor.userId);
+          const submit = async (): Promise<string> =>
+            context(async () => {
+              if (subjectType === 'project') {
+                await app!
+                  .get(ProjectSubmissionHandler)
+                  .submit(actor, project.id);
+                return project.id;
+              }
+              if (subjectType === 'timesheet') {
+                const sheet = await commandBus.execute(
+                  new SubmitTimesheetCommand(actor, project.id, '2026-11-30'),
+                );
+                return sheet.id;
+              }
+              if ((await tasks.find(task.id))?.status === 'todo')
+                await commandBus.execute(
+                  new ChangeTaskStatusCommand(actor, task.id, 'in_progress'),
+                );
+              await commandBus.execute(
+                new ChangeTaskStatusCommand(actor, task.id, 'in_review'),
+              );
+              return task.id;
+            });
+          const subjectId = await submit();
+          const status = async () =>
+            subjectType === 'project'
+              ? (await projects.find(project.id))?.status
+              : subjectType === 'task'
+                ? (await tasks.find(task.id))?.status
+                : (await timeTracking.sheet(subjectId))?.status;
+          const requestId = randomUUID();
+          const event = (
+            eventAction: 'created' | typeof action,
+            request: string,
+          ) => ({
+            id: randomUUID(),
+            type: 'approval_request',
+            action: eventAction,
+            version: eventAction === 'created' ? 2 : 1,
+            source: 'w-manage-approval',
+            occurredAt: new Date().toISOString(),
+            correlationId: randomUUID(),
+            actor: { type: 'user' as const, id: actor.userId },
+            data: {
+              requestId: request,
+              subject: { type: subjectType, id: subjectId },
+              decidedBy: actor.userId,
+              decidedAt: new Date().toISOString(),
+              note: 'Please edit',
+              withdrawnBy: actor.userId,
+              withdrawnAt: new Date().toISOString(),
+              approverIds: [actor.userId],
+            },
+          });
+          const created = event('created', requestId);
+          await publishDecisionEvent('created', created);
+          await until(() =>
+            inbox.findOne({
+              _id: `w-resource-management:${created.id}` as any,
+            }),
+          );
+          const returned = event(action, requestId);
+          await publishDecisionEvent(action, returned);
+          const returnedStatus =
+            subjectType === 'task'
+              ? 'in_progress'
+              : subjectType === 'timesheet'
+                ? 'draft'
+                : 'active';
+          await until(async () => (await status()) === returnedStatus);
+          await publishDecisionEvent(action, returned);
+          await until(() =>
+            inbox.findOne({
+              _id: `w-resource-management:${returned.id}` as any,
+            }),
+          );
+          expect(
+            await inbox.countDocuments({
+              _id: `w-resource-management:${returned.id}` as any,
+            }),
+          ).toBe(1);
+          await submit();
+          const pendingStatus =
+            subjectType === 'task' ? 'in_review' : 'submitted';
+          // No new created event has bound the next request yet: history must still reject the old request.
+          const stale = { ...returned, id: randomUUID() };
+          await publishDecisionEvent(action, stale);
+          await until(() =>
+            inbox.findOne({ _id: `w-resource-management:${stale.id}` as any }),
+          );
+          expect(await status()).toBe(pendingStatus);
+          const nextCreated = event('created', randomUUID());
+          await publishDecisionEvent('created', nextCreated);
+          await until(() =>
+            inbox.findOne({
+              _id: `w-resource-management:${nextCreated.id}` as any,
+            }),
+          );
+          const staleAfterBinding = { ...returned, id: randomUUID() };
+          await publishDecisionEvent(action, staleAfterBinding);
+          await until(() =>
+            inbox.findOne({
+              _id: `w-resource-management:${staleAfterBinding.id}` as any,
+            }),
+          );
+          expect(await status()).toBe(pendingStatus);
+          expect(
+            await connection
+              .collection(OUTBOX_COLLECTION)
+              .countDocuments({ routingKey: 'task.completed' }),
+          ).toBe(0);
+        },
+      );
+    },
+  );
 });

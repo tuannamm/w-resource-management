@@ -14,29 +14,33 @@ import {
 } from 'class-validator';
 import { ApprovalScopeData } from './create-approval-request.command';
 
-export class ReassignApproversData {
+export class UpdateParticipantsData {
   @IsDefined()
   @IsObject()
   @ValidateNested()
   @Type(() => ApprovalScopeData)
   scope!: ApprovalScopeData;
 
+  @IsString()
+  @Matches(/\S/)
+  role!: string;
+
   @IsInt()
   @Min(1)
-  scopeRevision!: number;
+  revision!: number;
 
   @IsArray()
   @ArrayMaxSize(50)
   @ArrayUnique()
   @IsString({ each: true })
   @Matches(/\S/, { each: true })
-  approvers!: string[];
+  userIds!: string[];
 }
 
 @OutgoingCommand({
   target: 'w-manage-approval',
-  pattern: 'approval.reassign_approvers',
+  pattern: 'approval.update_participants',
   version: 1,
-  data: ReassignApproversData,
+  data: UpdateParticipantsData,
 })
-export class ReassignApproversCommand extends BaseCommand<ReassignApproversData> {}
+export class UpdateParticipantsCommand extends BaseCommand<UpdateParticipantsData> {}

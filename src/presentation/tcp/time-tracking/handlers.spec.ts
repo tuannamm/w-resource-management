@@ -117,9 +117,8 @@ it('Nest adapters inherit application behavior and receive ports directly', asyn
         id: sheet.id,
         label: 'Timesheet Project tuần 2026-11-30',
       },
-      scope: { projectId: 'project', label: 'Project' },
-      scopeRevision: 7,
-      approvers: [],
+      scope: { type: 'project', id: 'project', label: 'Project' },
+      participants: {},
     });
     expect(published[0]).toBeInstanceOf(TimesheetSubmittedEvent);
     expect((published[0] as TimesheetSubmittedEvent).data).toEqual({

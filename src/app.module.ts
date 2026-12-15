@@ -82,7 +82,7 @@ import {
 } from './bootstrap/tokens';
 import {
   CreateApprovalRequestCommand,
-  ReassignApproversCommand,
+  UpdateParticipantsCommand,
 } from './infrastructure/commands';
 import {
   publishingProjects,
@@ -310,7 +310,7 @@ export class AppModule {
         EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
         CommandPublishModule.forFeature([
           CreateApprovalRequestCommand,
-          ReassignApproversCommand,
+          UpdateParticipantsCommand,
         ]),
         EventConsumeModule.forRoot(),
         TimeTrackingModule,
@@ -417,7 +417,7 @@ export class AppModule {
             events: EventBus,
             commands: OutboxCommandBus,
           ): ProjectReviewPublisher => ({
-            submitted: async (data, scopeRevision) => {
+            submitted: async (data) => {
               await events.publish(new ProjectSubmittedEvent(data));
               commands.send(
                 new CreateApprovalRequestCommand({
@@ -426,9 +426,12 @@ export class AppModule {
                     id: data.projectId,
                     label: data.projectName,
                   },
-                  scope: { projectId: data.projectId, label: data.projectName },
-                  scopeRevision,
-                  approvers: [],
+                  scope: {
+                    type: 'project',
+                    id: data.projectId,
+                    label: data.projectName,
+                  },
+                  participants: {},
                 }),
               );
             },

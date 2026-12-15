@@ -4,173 +4,158 @@ export interface ApprovalCommandVector {
   data: Record<string, unknown>;
   valid: boolean;
 }
-
-const subject = { type: 'task', id: 'business-task-key', label: 'Task' };
-const scope = { projectId: 'business-project-key', label: 'Project' };
+const subject = { type: 'task', id: 'task-key', label: 'Task' };
+const scope = { type: 'project', id: 'project-key', label: 'Project' };
 const create = {
   subject,
   scope,
-  scopeRevision: 1,
-  approvers: ['business-user-key'],
+  participants: { projectManager: ['user-key'] },
 };
-const reassign = { scope, scopeRevision: 1, approvers: ['business-user-key'] };
-
-const commonCases: Array<{
-  name: string;
-  patch: Record<string, unknown>;
-  valid: boolean;
-}> = [
-  { name: 'non-UUID IDs', patch: {}, valid: true },
-  {
-    name: 'missing scoped revision',
-    patch: { scopeRevision: undefined },
-    valid: false,
-  },
-  { name: 'null revision', patch: { scopeRevision: null }, valid: false },
-  { name: 'zero revision', patch: { scopeRevision: 0 }, valid: false },
-  { name: 'negative revision', patch: { scopeRevision: -1 }, valid: false },
-  { name: 'non-integer revision', patch: { scopeRevision: 1.5 }, valid: false },
-  { name: 'string revision', patch: { scopeRevision: '1' }, valid: false },
-  { name: 'null scope', patch: { scope: null }, valid: false },
-  { name: 'array scope', patch: { scope: [scope] }, valid: false },
-  { name: 'string scope', patch: { scope: 'project' }, valid: false },
-  {
-    name: 'missing project ID',
-    patch: { scope: { label: 'Project' } },
-    valid: false,
-  },
-  {
-    name: 'empty project ID',
-    patch: { scope: { ...scope, projectId: '' } },
-    valid: false,
-  },
-  {
-    name: 'blank project ID',
-    patch: { scope: { ...scope, projectId: ' ' } },
-    valid: false,
-  },
-  {
-    name: 'numeric project ID',
-    patch: { scope: { ...scope, projectId: 123 } },
-    valid: false,
-  },
-  {
-    name: 'empty scope label',
-    patch: { scope: { ...scope, label: '' } },
-    valid: false,
-  },
-  {
-    name: 'blank scope label',
-    patch: { scope: { ...scope, label: ' ' } },
-    valid: false,
-  },
-  {
-    name: '200-character scope label',
-    patch: { scope: { ...scope, label: 'x'.repeat(200) } },
-    valid: true,
-  },
-  {
-    name: '201-character scope label',
-    patch: { scope: { ...scope, label: 'x'.repeat(201) } },
-    valid: false,
-  },
-  { name: 'missing approvers', patch: { approvers: undefined }, valid: false },
-  { name: 'null approvers', patch: { approvers: null }, valid: false },
-  { name: 'string approvers', patch: { approvers: 'user' }, valid: false },
-  { name: 'empty approvers', patch: { approvers: [] }, valid: true },
-  { name: 'empty approver ID', patch: { approvers: [''] }, valid: false },
-  { name: 'blank approver ID', patch: { approvers: [' '] }, valid: false },
-  { name: 'numeric approver ID', patch: { approvers: [123] }, valid: false },
-  {
-    name: 'duplicate approvers',
-    patch: { approvers: ['user', 'user'] },
-    valid: false,
-  },
-  {
-    name: '50 unique approvers',
-    patch: { approvers: Array.from({ length: 50 }, (_, i) => `user-${i}`) },
-    valid: true,
-  },
-  {
-    name: '51 unique approvers',
-    patch: { approvers: Array.from({ length: 51 }, (_, i) => `user-${i}`) },
-    valid: false,
-  },
-];
-
+const update = {
+  scope,
+  role: 'projectManager',
+  userIds: ['user-key'],
+  revision: 1,
+};
 export const approvalCommandVectors: ApprovalCommandVector[] = [
-  {
-    command: 'create',
-    name: 'revision without scope',
-    data: { subject, approvers: [], scopeRevision: 1 },
-    valid: false,
-  },
-  {
-    command: 'create',
-    name: 'null revision without scope',
-    data: { subject, approvers: [], scopeRevision: null },
-    valid: false,
-  },
-  ...commonCases.flatMap(({ name, patch, valid }) => [
-    { command: 'create' as const, name, data: { ...create, ...patch }, valid },
+  ...[
+    undefined,
+    null,
+    [],
+    'project',
+    { ...scope, id: '' },
+    { ...scope, type: '' },
+    { ...scope, label: ' ' },
+  ].flatMap((value) => [
+    {
+      command: 'create' as const,
+      name: `invalid scope ${JSON.stringify(value)}`,
+      data: { ...create, scope: value },
+      valid: false,
+    },
     {
       command: 'reassign' as const,
-      name,
-      data: { ...reassign, ...patch },
-      valid,
+      name: `invalid scope ${JSON.stringify(value)}`,
+      data: { ...update, scope: value },
+      valid: false,
     },
   ]),
+  { command: 'create', name: 'valid participants', data: create, valid: true },
   {
     command: 'create',
-    name: 'missing scope',
-    data: { subject, approvers: [] },
+    name: 'permission policy',
+    data: { ...create, participants: {} },
     valid: true,
-  },
-  {
-    command: 'create',
-    name: 'undefined scope',
-    data: { ...create, scope: undefined, scopeRevision: undefined },
-    valid: true,
-  },
-  {
-    command: 'reassign',
-    name: 'missing scope',
-    data: { approvers: [] },
-    valid: false,
-  },
-  {
-    command: 'reassign',
-    name: 'undefined scope',
-    data: { ...reassign, scope: undefined },
-    valid: false,
   },
   ...[
-    { name: 'missing subject', value: undefined },
-    { name: 'null subject', value: null },
-    { name: 'array subject', value: [subject] },
-    { name: 'string subject', value: 'task' },
-    { name: 'empty subject type', value: { ...subject, type: '' } },
-    { name: 'blank subject type', value: { ...subject, type: ' ' } },
-    { name: 'missing subject ID', value: { type: 'task', label: 'Task' } },
-    { name: 'empty subject ID', value: { ...subject, id: '' } },
-    { name: 'blank subject ID', value: { ...subject, id: ' ' } },
-    { name: 'numeric subject ID', value: { ...subject, id: 123 } },
-    { name: 'empty subject label', value: { ...subject, label: '' } },
-    { name: 'blank subject label', value: { ...subject, label: ' ' } },
-    {
-      name: '201-character subject label',
-      value: { ...subject, label: 'x'.repeat(201) },
-    },
-  ].map(({ name, value }) => ({
+    undefined,
+    null,
+    [],
+    { projectManager: ['u', 'u'] },
+    { projectManager: [123] },
+    { projectManager: [' '] },
+  ].map((value) => ({
     command: 'create' as const,
-    name,
-    data: { ...create, subject: value },
+    name: `invalid participants ${JSON.stringify(value)}`,
+    data: { ...create, participants: value },
+    valid: false,
+  })),
+  { command: 'reassign', name: 'valid update', data: update, valid: true },
+  {
+    command: 'reassign',
+    name: 'empty users',
+    data: { ...update, userIds: [] },
+    valid: true,
+  },
+  ...[undefined, null, 0, -1, 1.5, '1'].map((revision) => ({
+    command: 'reassign' as const,
+    name: `invalid revision ${revision}`,
+    data: { ...update, revision },
     valid: false,
   })),
   {
-    command: 'create',
-    name: '200-character subject label',
-    data: { ...create, subject: { ...subject, label: 'x'.repeat(200) } },
-    valid: true,
+    command: 'reassign',
+    name: 'missing role',
+    data: { ...update, role: undefined },
+    valid: false,
   },
+  {
+    command: 'reassign',
+    name: 'duplicate users',
+    data: { ...update, userIds: ['u', 'u'] },
+    valid: false,
+  },
+  {
+    command: 'create',
+    name: 'old approvers rejected',
+    data: { ...create, approvers: [] },
+    valid: false,
+  },
+  {
+    command: 'create',
+    name: 'old revision rejected',
+    data: { ...create, scopeRevision: 1 },
+    valid: false,
+  },
+  ...[
+    undefined,
+    null,
+    [],
+    'task',
+    { ...subject, type: ' ' },
+    { ...subject, id: ' ' },
+    { ...subject, id: 123 },
+    { ...subject, label: '' },
+    { ...subject, label: 'x'.repeat(201) },
+  ].map((subject) => ({
+    command: 'create' as const,
+    name: `invalid subject ${JSON.stringify(subject)}`,
+    data: { ...create, subject },
+    valid: false,
+  })),
+  ...[200, 201].flatMap((length) => [
+    {
+      command: 'create' as const,
+      name: `subject label length ${length}`,
+      data: { ...create, subject: { ...subject, label: 'x'.repeat(length) } },
+      valid: length === 200,
+    },
+    {
+      command: 'create' as const,
+      name: `scope label length ${length}`,
+      data: { ...create, scope: { ...scope, label: 'x'.repeat(length) } },
+      valid: length === 200,
+    },
+  ]),
+  ...[
+    undefined,
+    null,
+    'user',
+    [123],
+    [' '],
+    [''],
+    Array.from({ length: 51 }, (_, i) => `user-${i}`),
+  ].map((userIds) => ({
+    command: 'reassign' as const,
+    name: `invalid users ${JSON.stringify(userIds)}`,
+    data: { ...update, userIds },
+    valid: false,
+  })),
+  ...[50, 51].flatMap((length) => {
+    const ids = Array.from({ length }, (_, i) => `user-${i}`);
+    return [
+      {
+        command: 'create' as const,
+        name: `participant count ${length}`,
+        data: { ...create, participants: { projectManager: ids } },
+        valid: length === 50,
+      },
+      {
+        command: 'reassign' as const,
+        name: `user count ${length}`,
+        data: { ...update, userIds: ids },
+        valid: length === 50,
+      },
+    ];
+  }),
 ];

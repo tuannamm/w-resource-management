@@ -161,7 +161,12 @@ export abstract class BudgetRepository {
 }
 
 export type ApprovalRequestStatus =
-  'pending' | 'approved' | 'rejected' | 'not_found';
+  | 'pending'
+  | 'approved'
+  | 'rejected'
+  | 'changes_requested'
+  | 'withdrawn'
+  | 'not_found';
 
 export abstract class ApprovalRequestStatusPort {
   abstract status(requestId: string): Promise<ApprovalRequestStatus>;

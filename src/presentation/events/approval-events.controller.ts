@@ -7,6 +7,7 @@ import {
 import { Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsISO8601,
   IsDefined,
   IsOptional,
   IsString,
@@ -60,6 +61,9 @@ export class ApprovalRequestApprovedData {
   @Matches(/\S/)
   decidedBy!: string;
 
+  @IsISO8601()
+  decidedAt!: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(MAX_APPROVAL_NOTE_LENGTH)
@@ -84,10 +88,24 @@ export class ApprovalRequestRejectedData {
   @Matches(/\S/)
   decidedBy!: string;
 
-  @IsOptional()
+  @IsISO8601()
+  decidedAt!: string;
+
   @IsString()
+  @Matches(/\S/)
   @MaxLength(MAX_APPROVAL_NOTE_LENGTH)
-  note?: string;
+  note!: string;
+}
+
+export class ApprovalRequestChangesRequestedData extends ApprovalRequestRejectedData {}
+
+export class ApprovalRequestWithdrawnData extends ApprovalRequestCreatedData {
+  @IsString()
+  @Matches(/\S/)
+  withdrawnBy!: string;
+
+  @IsISO8601()
+  withdrawnAt!: string;
 }
 
 @Controller()
@@ -105,7 +123,7 @@ export class ApprovalEventsController {
   @ConsumedEvent({
     type: 'approval_request',
     action: 'created',
-    version: 1,
+    version: 2,
     data: ApprovalRequestCreatedData,
   })
   async onCreated(
@@ -132,7 +150,7 @@ export class ApprovalEventsController {
   @ConsumedEvent({
     type: 'approval_request',
     action: 'approved',
-    version: 1,
+    version: 2,
     data: ApprovalRequestApprovedData,
   })
   async onApproved(
@@ -143,7 +161,7 @@ export class ApprovalEventsController {
       requestId: event.data.requestId,
       subject: event.data.subject,
       decidedBy: event.data.decidedBy,
-      occurredAt: event.occurredAt,
+      occurredAt: event.data.decidedAt,
       note: event.data.note,
       auto: event.data.auto,
     });
@@ -152,7 +170,7 @@ export class ApprovalEventsController {
   @ConsumedEvent({
     type: 'approval_request',
     action: 'rejected',
-    version: 1,
+    version: 2,
     data: ApprovalRequestRejectedData,
   })
   async onRejected(
@@ -163,8 +181,44 @@ export class ApprovalEventsController {
       requestId: event.data.requestId,
       subject: event.data.subject,
       decidedBy: event.data.decidedBy,
-      occurredAt: event.occurredAt,
+      occurredAt: event.data.decidedAt,
       note: event.data.note,
+    });
+  }
+  @ConsumedEvent({
+    type: 'approval_request',
+    action: 'changes_requested',
+    version: 1,
+    data: ApprovalRequestChangesRequestedData,
+  })
+  async onChangesRequested(
+    @Payload() event: ConsumedEnvelope<ApprovalRequestChangesRequestedData>,
+  ): Promise<void> {
+    await this.decisions.execute({
+      decision: 'changes_requested',
+      requestId: event.data.requestId,
+      subject: event.data.subject,
+      decidedBy: event.data.decidedBy,
+      occurredAt: event.data.decidedAt,
+      note: event.data.note,
+    });
+  }
+
+  @ConsumedEvent({
+    type: 'approval_request',
+    action: 'withdrawn',
+    version: 1,
+    data: ApprovalRequestWithdrawnData,
+  })
+  async onWithdrawn(
+    @Payload() event: ConsumedEnvelope<ApprovalRequestWithdrawnData>,
+  ): Promise<void> {
+    await this.decisions.execute({
+      decision: 'withdrawn',
+      requestId: event.data.requestId,
+      subject: event.data.subject,
+      decidedBy: event.data.withdrawnBy,
+      occurredAt: event.data.withdrawnAt,
     });
   }
 }

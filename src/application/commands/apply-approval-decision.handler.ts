@@ -27,7 +27,8 @@ import {
 } from '../time-tracking/review-command.handlers';
 import type { ProjectSettlementHandler } from '../project-review/project-settlement.handler';
 
-export type ApprovalDecisionKind = 'approved' | 'rejected';
+export type ApprovalDecisionKind =
+  'approved' | 'rejected' | 'changes_requested' | 'withdrawn';
 
 export interface ApprovalDecisionInput {
   decision: ApprovalDecisionKind;
@@ -125,7 +126,7 @@ export class ApplyApprovalDecisionHandler {
     const budget = this.budget!;
     const held = await budget.reservation(input.requestId);
     if (held && held.timesheetId !== sheet.id) return false;
-    if (input.decision === 'rejected') {
+    if (input.decision !== 'approved') {
       if (held?.status === 'held' || held?.status === 'guarded')
         await budget.release(input.requestId);
       return true;

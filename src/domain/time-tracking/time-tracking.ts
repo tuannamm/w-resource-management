@@ -422,17 +422,21 @@ export class Timesheet {
   decide(
     input: {
       requestId: string;
-      decision: 'approved' | 'rejected';
+      decision: 'approved' | 'rejected' | 'changes_requested' | 'withdrawn';
       decidedBy: string;
       note?: string;
     },
     reviewedAt: Date,
     now: Date,
   ): Timesheet {
-    transition(this.status, input.decision);
+    const status: TimesheetStatus =
+      input.decision === 'changes_requested' || input.decision === 'withdrawn'
+        ? 'draft'
+        : input.decision;
+    transition(this.status, status);
     const next = {
       ...this.toSnapshot(),
-      status: input.decision,
+      status,
       reviewedBy: input.decidedBy,
       reviewedAt,
       decidedRequestIds: this.decidedRequestIds?.includes(input.requestId)
@@ -676,7 +680,7 @@ export function requireUnlocked(status?: TimesheetStatus): void {
 export function transition(from: TimesheetStatus, to: TimesheetStatus): void {
   const allowed: Record<TimesheetStatus, TimesheetStatus[]> = {
     draft: ['submitted'],
-    submitted: ['approved', 'rejected'],
+    submitted: ['approved', 'rejected', 'draft'],
     rejected: ['submitted'],
     approved: ['submitted'],
   };

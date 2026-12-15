@@ -62,7 +62,7 @@ import {
 } from '../src/application/time-tracking/time-tracking.commands';
 import {
   CreateApprovalRequestCommand,
-  ReassignApproversCommand,
+  UpdateParticipantsCommand,
 } from '../src/infrastructure/commands';
 import { RESOURCE_INTEGRATION_EVENTS } from '../src/infrastructure/events';
 import { OutboxResourceFacts } from '../src/infrastructure/events/outbox-resource-facts';
@@ -172,7 +172,7 @@ beforeAll(async () => {
       EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
       CommandPublishModule.forFeature([
         CreateApprovalRequestCommand,
-        ReassignApproversCommand,
+        UpdateParticipantsCommand,
       ]),
     ],
   }).compile();

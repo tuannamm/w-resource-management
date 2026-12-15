@@ -3,7 +3,7 @@ import { Project } from '../../domain/project/project';
 import type { CommandBus } from '@lib-infrastructure/events';
 import {
   CreateApprovalRequestCommand,
-  ReassignApproversCommand,
+  UpdateParticipantsCommand,
 } from '../../infrastructure/commands';
 import { randomUUID } from 'node:crypto';
 import type { EventBus } from '@nestjs/cqrs';
@@ -69,9 +69,8 @@ it('publishes TaskReviewRequestedEvent through CQRS while UnitOfWork is active',
       expect(command).toBeInstanceOf(CreateApprovalRequestCommand);
       expect(command.data).toEqual({
         subject: { type: 'task', id: taskId, label: 'Task title' },
-        scope: { projectId, label: 'Project name' },
-        scopeRevision: 1,
-        approvers: [managerId],
+        scope: { type: 'project', id: projectId, label: 'Project name' },
+        participants: { projectManager: [managerId] },
       });
     });
     const handler = new NestChangeTaskStatusHandler(
@@ -157,11 +156,12 @@ it('publishes ProjectManagerChangedEvent through CQRS while UnitOfWork is active
     });
     const send = jest.fn((command) => {
       expect(active).toBe(true);
-      expect(command).toBeInstanceOf(ReassignApproversCommand);
+      expect(command).toBeInstanceOf(UpdateParticipantsCommand);
       expect(command.data).toEqual({
-        scope: { projectId, label: 'Project name' },
-        scopeRevision: 1,
-        approvers: [nextManagerId],
+        scope: { type: 'project', id: projectId, label: 'Project name' },
+        revision: 1,
+        role: 'projectManager',
+        userIds: [nextManagerId],
       });
     });
     const handler = new NestSetProjectManagerHandler(

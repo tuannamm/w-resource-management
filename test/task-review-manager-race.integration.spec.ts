@@ -4,7 +4,7 @@ import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import {
   CreateApprovalRequestCommand,
-  ReassignApproversCommand,
+  UpdateParticipantsCommand,
 } from '../src/infrastructure/commands';
 import {
   NestChangeTaskStatusHandler,
@@ -68,7 +68,7 @@ describe('F1 regression: concurrent task review request vs setManager race (real
         EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
         CommandPublishModule.forFeature([
           CreateApprovalRequestCommand,
-          ReassignApproversCommand,
+          UpdateParticipantsCommand,
         ]),
       ],
     }).compile();
@@ -237,9 +237,8 @@ describe('F1 regression: concurrent task review request vs setManager race (real
         'envelope.pattern': 'approval.create_request',
       })
       .toArray();
-    expect(rows.map((row) => row.envelope.data.scopeRevision).sort()).toEqual([
-      1, 2,
-    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows.every((row) => row.envelope.version === 2)).toBe(true);
     expect(
       await projects.save(
         Project.reconstitute({
@@ -276,9 +275,9 @@ describe('F1 regression: concurrent task review request vs setManager race (real
       ),
     );
     const reassign = await connection.collection(OUTBOX_COLLECTION).findOne({
-      'envelope.pattern': 'approval.reassign_approvers',
+      'envelope.pattern': 'approval.update_participants',
     });
-    expect(reassign!.envelope.data.scopeRevision).toBe(3);
+    expect(reassign!.envelope.data.revision).toBe(3);
     expect((await projects.find(projectId))!.approvalRevision).toBe(3);
     const manager = new NestSetProjectManagerHandler(
       projects,
@@ -301,11 +300,11 @@ describe('F1 regression: concurrent task review request vs setManager race (real
     const reassignments = await connection
       .collection(OUTBOX_COLLECTION)
       .find({
-        'envelope.pattern': 'approval.reassign_approvers',
+        'envelope.pattern': 'approval.update_participants',
       })
       .toArray();
     expect(
-      reassignments.map((row) => row.envelope.data.scopeRevision).sort(),
+      reassignments.map((row) => row.envelope.data.revision).sort(),
     ).toEqual([3, 4]);
   });
 
@@ -362,19 +361,22 @@ describe('F1 regression: concurrent task review request vs setManager race (real
         (r) => r.envelope.pattern === 'approval.create_request',
       );
       const reassignRow = rows.find(
-        (r) => r.envelope.pattern === 'approval.reassign_approvers',
+        (r) => r.envelope.pattern === 'approval.update_participants',
       );
       expect(rows).toHaveLength(4);
       expect(rows.filter((row) => row.kind === 'event')).toHaveLength(2);
       expect(requestRow).toBeTruthy();
       expect(reassignRow).toBeTruthy();
 
-      expect(requestRow!.envelope.data.approvers).toEqual([newPm]);
+      expect(requestRow!.envelope.data.participants.projectManager).toEqual([
+        newPm,
+      ]);
 
-      expect(requestRow!.envelope.data.scopeRevision).toBe(2);
-      expect(reassignRow!.envelope.data.scopeRevision).toBe(1);
-      expect(requestRow!.envelope.data.approvers).toEqual([newPm]);
-      expect(reassignRow!.envelope.data.approvers).toEqual([newPm]);
+      expect(reassignRow!.envelope.data.revision).toBe(1);
+      expect(requestRow!.envelope.data.participants.projectManager).toEqual([
+        newPm,
+      ]);
+      expect(reassignRow!.envelope.data.userIds).toEqual([newPm]);
       const first = reassignRow!.envelope;
       const second = requestRow!.envelope;
       if (timestamps === 'equal')
@@ -442,17 +444,18 @@ describe('F1 regression: concurrent task review request vs setManager race (real
         (r) => r.envelope.pattern === 'approval.create_request',
       );
       const reassignRow = rows.find(
-        (r) => r.envelope.pattern === 'approval.reassign_approvers',
+        (r) => r.envelope.pattern === 'approval.update_participants',
       );
       expect(rows).toHaveLength(4);
       expect(rows.filter((row) => row.kind === 'event')).toHaveLength(2);
       expect(requestRow).toBeTruthy();
       expect(reassignRow).toBeTruthy();
 
-      expect(requestRow!.envelope.data.scopeRevision).toBe(1);
-      expect(reassignRow!.envelope.data.scopeRevision).toBe(2);
-      expect(requestRow!.envelope.data.approvers).toEqual([oldPm]);
-      expect(reassignRow!.envelope.data.approvers).toEqual([newPm]);
+      expect(reassignRow!.envelope.data.revision).toBe(2);
+      expect(requestRow!.envelope.data.participants.projectManager).toEqual([
+        oldPm,
+      ]);
+      expect(reassignRow!.envelope.data.userIds).toEqual([newPm]);
       const first = requestRow!.envelope;
       const second = reassignRow!.envelope;
       if (timestamps === 'equal')

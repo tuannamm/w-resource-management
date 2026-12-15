@@ -4,7 +4,7 @@ import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
 import {
   CreateApprovalRequestCommand,
-  ReassignApproversCommand,
+  UpdateParticipantsCommand,
 } from '../src/infrastructure/commands';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -60,7 +60,7 @@ beforeAll(async () => {
       EventPublishModule.forFeature(RESOURCE_INTEGRATION_EVENTS),
       CommandPublishModule.forFeature([
         CreateApprovalRequestCommand,
-        ReassignApproversCommand,
+        UpdateParticipantsCommand,
       ]),
     ],
   }).compile();
@@ -184,16 +184,15 @@ it('commits one review event and one approval command and does not add another o
   expect(command.envelope).toMatchObject({
     pattern: 'approval.create_request',
     target: 'w-manage-approval',
-    version: 1,
+    version: 2,
   });
   const event = rows.find((row) => row.kind === 'event')!;
   expect(event.envelope).not.toHaveProperty('approval');
   expect(event.routingKey).toBe('task.review_requested');
   expect(command.envelope.data).toEqual({
     subject: { type: 'task', id: taskId, label: 'Complete atomically' },
-    scope: { projectId, label: 'Rollback' },
-    scopeRevision: 1,
-    approvers: [actor.userId],
+    scope: { type: 'project', id: projectId, label: 'Rollback' },
+    participants: { projectManager: [actor.userId] },
   });
   expect(event.envelope.activity).toEqual({
     target: { type: 'task', id: taskId, label: 'Complete atomically' },

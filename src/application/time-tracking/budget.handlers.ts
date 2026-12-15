@@ -146,7 +146,8 @@ export class ReserveBudgetHandler {
 export class ReleaseExpiredReservationsHandler {
   private projectReconciler?: (
     requestId: string,
-    status: 'approved' | 'rejected' | 'not_found',
+    status:
+      'approved' | 'rejected' | 'changes_requested' | 'withdrawn' | 'not_found',
   ) => Promise<boolean>;
   setProjectReconciler(
     reconcile: NonNullable<

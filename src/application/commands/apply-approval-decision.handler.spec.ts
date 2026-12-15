@@ -1,3 +1,4 @@
+import { ProjectSettlementHandler } from '../project-review/project-settlement.handler';
 import { BudgetReservation } from '../../domain/time-tracking/time-tracking';
 import { TimeEntry } from '../../domain/time-tracking/time-tracking';
 import { Timesheet } from '../../domain/time-tracking/time-tracking';
@@ -584,3 +585,110 @@ describe('ApplyApprovalDecisionHandler', () => {
     expect(warnings[1]).not.toContain('another secret note');
   });
 });
+
+describe.each(['changes_requested', 'withdrawn'] as const)(
+  '%s approval return',
+  (decision) => {
+    it('returns a task to in_progress without publishing completion', async () => {
+      const { handler, tasks, completedEvents } = setup();
+      const input = {
+        decision,
+        requestId: 'return-1',
+        subject: { type: 'task', id: 'task-1' },
+        decidedBy: 'reviewer',
+        occurredAt: decidedAtIso,
+        note: 'Please edit',
+      };
+      expect(await handler.execute(input)).toBe('applied');
+      expect(tasks.get('task-1')).toMatchObject({
+        status: 'in_progress',
+        version: 3,
+      });
+      expect(completedEvents).toHaveLength(0);
+      expect(await handler.execute(input)).toBe('ignored');
+    });
+
+    it('returns a timesheet to draft, releases its hold and ignores an old request after resubmission', async () => {
+      const { handler, timeTracking, budget } = setup();
+      await budget.reserve(
+        BudgetReservation.create({
+          requestId: 'return-1',
+          projectId: 'proj-1',
+          timesheetId: 'ts-1',
+          minutes: 30,
+          status: 'held',
+          createdAt: new Date(nowIso),
+          expiresAt: new Date(nowIso),
+        }),
+      );
+      const input = {
+        decision,
+        requestId: 'return-1',
+        subject: { type: 'timesheet', id: 'ts-1' },
+        decidedBy: 'reviewer',
+        occurredAt: decidedAtIso,
+        note: 'Please edit',
+      };
+      expect(await handler.execute(input)).toBe('applied');
+      const sheet = timeTracking.sheetRows.get('ts-1')!;
+      expect(sheet).toMatchObject({
+        status: 'draft',
+        version: 2,
+        decidedRequestIds: ['return-1'],
+      });
+      expect((await budget.reservation('return-1'))?.status).toBe('released');
+      expect(await handler.execute(input)).toBe('ignored');
+      timeTracking.sheetRows.set(
+        'ts-1',
+        Timesheet.reconstitute({
+          ...sheet.toSnapshot(),
+          status: 'submitted',
+          version: 3,
+        }),
+      );
+      expect(await handler.execute(input)).toBe('ignored');
+      expect(timeTracking.sheetRows.get('ts-1')?.status).toBe('submitted');
+    });
+  },
+);
+
+it.each(['changes_requested', 'withdrawn'] as const)(
+  'reconciles a final project %s status without marking it rejected',
+  async (status) => {
+    const project = Project.reconstitute({
+      id: 'project',
+      name: 'Project',
+      managerId: 'pm',
+      status: 'submitted',
+      reviewRound: 1,
+      version: 1,
+      deletedAt: null,
+    });
+    const reservation = BudgetReservation.create({
+      requestId: 'request',
+      projectId: 'project',
+      timesheetId: 'project',
+      subjectType: 'project',
+      reviewRound: 1,
+      minutes: 30,
+      status: 'held',
+      createdAt: new Date(nowIso),
+      expiresAt: new Date(nowIso),
+    });
+    const handler = new ProjectSettlementHandler(
+      { find: async () => project } as unknown as ProjectRepository,
+      {} as never,
+      {} as never,
+      { reservation: async () => reservation } as never,
+      { now: () => new Date(nowIso) },
+      {} as never,
+      {} as never,
+      noopListViewProjector,
+    );
+    const decide = jest.spyOn(handler, 'decide').mockResolvedValue('applied');
+    expect(await handler.reconcile('request', status)).toBe(true);
+    expect(decide).toHaveBeenCalledWith(
+      expect.objectContaining({ requestId: 'request', decision: status }),
+    );
+  },
+);
