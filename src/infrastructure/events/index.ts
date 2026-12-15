@@ -1,3 +1,8 @@
+import {
+  TaskCommentAddedEvent,
+  TaskCommentEditedEvent,
+  TaskCommentDeletedEvent,
+} from './task-comment.events';
 import { ProjectManagerChangedEvent } from './project-manager-changed.event';
 import { RESOURCE_FACT_EVENTS } from './resource-fact.events';
 import { ProjectMemberAddedEvent } from './project-member-added.event';
@@ -39,6 +44,9 @@ export {
 } from './timesheet-submitted.event';
 
 export const RESOURCE_INTEGRATION_EVENTS = [
+  TaskCommentAddedEvent,
+  TaskCommentEditedEvent,
+  TaskCommentDeletedEvent,
   ProjectSubmittedEvent,
   ProjectReviewApprovedEvent,
   ProjectReviewRejectedEvent,

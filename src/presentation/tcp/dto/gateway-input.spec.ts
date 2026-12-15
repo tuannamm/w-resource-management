@@ -1,3 +1,5 @@
+import { TaskCommentController } from '../task-comment.controller';
+import { AddTaskCommentInput, EditTaskCommentInput, DeleteTaskCommentInput, ListTaskCommentsInput } from './task-comment.dto';
 import { ListProjectActivitiesInput } from './project-activities.dto';
 import 'reflect-metadata';
 import {
@@ -76,6 +78,7 @@ const controllers = [
   ProjectController,
   TaskController,
   TaskAttachmentController,
+  TaskCommentController,
   MemberController,
   ResourceController,
   TimeTrackingController,
@@ -113,6 +116,10 @@ const EXPECTED_INPUT_HANDLERS: Record<string, new () => object> = {
   'resource.tasks.changeStatus': ChangeTaskStatusInput,
   'resource.tasks.assign': AssignTaskInput,
   'resource.tasks.delete': DeleteTaskInput,
+  'resource.tasks.comments.add': AddTaskCommentInput,
+  'resource.tasks.comments.edit': EditTaskCommentInput,
+  'resource.tasks.comments.delete': DeleteTaskCommentInput,
+  'resource.tasks.comments.list': ListTaskCommentsInput,
   'resource.tasks.attachments.prepare': PrepareTaskAttachmentInput,
   'resource.tasks.attachments.confirm': ConfirmTaskAttachmentInput,
   'resource.tasks.attachments.list': ListTaskAttachmentsInput,

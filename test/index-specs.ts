@@ -1,3 +1,4 @@
+import { taskCommentIndexes } from '../src/infrastructure/persistence/mongoose/task-comment.indexes';
 import { createTestIndexes, type TestIndexSpec } from '@lib-infrastructure/jest-preset/test-infra';
 
 /**
@@ -5,6 +6,7 @@ import { createTestIndexes, type TestIndexSpec } from '@lib-infrastructure/jest-
  * production gets them from w-index-generator, so tests create them in their own setup.
  */
 export const RESOURCE_MANAGEMENT_TEST_INDEXES: readonly TestIndexSpec[] = [
+  ...taskCommentIndexes,
   {
     collection: 'tasks',
     keys: {

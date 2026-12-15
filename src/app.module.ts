@@ -1,3 +1,12 @@
+import { TaskCommentPersistenceRepository } from './infrastructure/persistence/mongoose/task-comment-persistence.entity';
+import { MongoTaskCommentRepository } from './infrastructure/persistence/mongoose/task-comment.repository';
+import { TaskCommentHandler } from './application/comments/task-comment.handler';
+import { TaskCommentController } from './presentation/tcp/task-comment.controller';
+import {
+  TaskCommentAddedEvent,
+  TaskCommentEditedEvent,
+  TaskCommentDeletedEvent,
+} from './infrastructure/events/task-comment.events';
 import { ProjectPersistenceRepository } from './infrastructure/persistence/mongoose/project-persistence.entity';
 import {
   TaskPersistenceRepository,
@@ -253,6 +262,10 @@ export class AppModule {
           { repository: ProjectPersistenceRepository, collection: 'projects' },
           { repository: TaskPersistenceRepository, collection: 'tasks' },
           {
+            repository: TaskCommentPersistenceRepository,
+            collection: 'task_comments',
+          },
+          {
             repository: TaskCounterPersistenceRepository,
             collection: 'task_counters',
           },
@@ -326,6 +339,7 @@ export class AppModule {
         ProjectController,
         TaskController,
         TaskAttachmentController,
+        TaskCommentController,
         TypeController,
         MemberController,
         DashboardController,
@@ -335,6 +349,49 @@ export class AppModule {
         TaskCommandsController,
       ],
       providers: [
+        {
+          provide: TaskCommentHandler,
+          inject: [
+            PROJECT_REPOSITORY,
+            TASK_REPOSITORY,
+            getDatabaseConnectionToken(),
+            UnitOfWork,
+            EventBus,
+            UserLabelReaderPort,
+            RESOURCE_CLOCK,
+            RESOURCE_IDS,
+          ],
+          useFactory: (
+            projects,
+            tasks,
+            connection,
+            uow,
+            events,
+            labels,
+            clock,
+            ids,
+          ) =>
+            new TaskCommentHandler(
+              projects,
+              tasks,
+              new MongoTaskCommentRepository(connection, uow),
+              labels,
+              uow,
+              {
+                added: async (data) => {
+                  await events.publish(new TaskCommentAddedEvent(data));
+                },
+                edited: async (data) => {
+                  await events.publish(new TaskCommentEditedEvent(data));
+                },
+                deleted: async (data) => {
+                  await events.publish(new TaskCommentDeletedEvent(data));
+                },
+              },
+              clock,
+              ids,
+            ),
+        },
         ...typeCatalogProviders(
           'project',
           PROJECT_TYPE_REPOSITORY,
