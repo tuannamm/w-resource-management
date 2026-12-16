@@ -17,9 +17,14 @@ beforeAll(async () => {
   infra = await acquireTestInfra({
     project: 'w-resource-management',
     suite,
-    services: ['approval-flow', 'list-views', 'type-catalog', 'task-due-soon', 'task-comment'].some((name) =>
-      suite.startsWith(name),
-    )
+    services: [
+      'approval-flow',
+      'list-views',
+      'type-catalog',
+      'task-due-soon',
+      'task-comment',
+      'resource-commands',
+    ].some((name) => suite.startsWith(name))
       ? ['mongo', 'rabbitmq']
       : ['mongo'],
   });

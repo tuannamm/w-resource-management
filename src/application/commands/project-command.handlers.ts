@@ -201,13 +201,31 @@ export class SetProjectManagerHandler {
     private readonly listViews: ListViewProjector = noopListViewProjector,
     private readonly authz: AuthorizationCheckerPort = allowNonSeniorManagerChecker,
   ) {}
-  async execute({ actor, id, userId }: SetProjectManagerCommand) {
-    const candidateProject = await loadProject(this.projects, id, actor);
-    requireActive(candidateProject);
-    await requireNotSeniorManager(this.authz, userId);
+  async execute({
+    actor,
+    id,
+    userId,
+    expectedCurrentManagerId,
+  }: SetProjectManagerCommand) {
     return this.uow.run(async () => {
       const project = await loadProject(this.projects, id, actor);
       const previousManagerId = project.managerId;
+      const guarded = expectedCurrentManagerId !== undefined;
+      if (guarded && previousManagerId === userId)
+        return {
+          ...projectView(project, actor),
+          previousManagerId: expectedCurrentManagerId,
+          alreadyDone: true,
+        };
+      if (guarded && previousManagerId !== expectedCurrentManagerId)
+        fail('MANAGER_CHANGED', 'Project manager has changed');
+      requireActive(project);
+      await requireNotSeniorManager(this.authz, userId);
+      if (
+        guarded &&
+        !project.members.some((member) => member.userId === userId)
+      )
+        fail('MEMBER_NOT_FOUND', 'New manager must be a project member');
       if (!setManager(project, userId, actor.userId, this.clock.now()))
         return projectView(project, actor);
       await saveProject(this.projects, this.clock, project);
@@ -222,7 +240,10 @@ export class SetProjectManagerHandler {
         },
         scopeRevision,
       );
-      return projectView(project, actor);
+      return {
+        ...projectView(project, actor),
+        ...(guarded ? { previousManagerId, alreadyDone: false } : {}),
+      };
     });
   }
 }

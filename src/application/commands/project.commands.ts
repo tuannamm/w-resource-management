@@ -42,5 +42,6 @@ export class SetProjectManagerCommand {
     readonly actor: Actor,
     readonly id: string,
     readonly userId: string,
+    readonly expectedCurrentManagerId?: string,
   ) {}
 }

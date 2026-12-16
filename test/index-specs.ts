@@ -1,3 +1,4 @@
+import { resourceCommandReceiptIndexes } from '../src/infrastructure/persistence/mongoose/resource-command-receipt.indexes';
 import { taskCommentIndexes } from '../src/infrastructure/persistence/mongoose/task-comment.indexes';
 import { createTestIndexes, type TestIndexSpec } from '@lib-infrastructure/jest-preset/test-infra';
 
@@ -7,6 +8,7 @@ import { createTestIndexes, type TestIndexSpec } from '@lib-infrastructure/jest-
  */
 export const RESOURCE_MANAGEMENT_TEST_INDEXES: readonly TestIndexSpec[] = [
   ...taskCommentIndexes,
+  ...resourceCommandReceiptIndexes,
   {
     collection: 'tasks',
     keys: {

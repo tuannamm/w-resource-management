@@ -1,3 +1,10 @@
+import { ResourceCommandReceipts } from './application/ports/resource-command-receipts.port';
+import { MongoResourceCommandReceipts } from './infrastructure/persistence/mongoose/resource-command-receipts.repository';
+import { ResourceCommandReceiptPersistenceRepository } from './infrastructure/persistence/mongoose/resource-command-receipt-persistence.entity';
+import { ResourceCommandsController } from './presentation/commands/resource-commands.controller';
+import { ReassignUserTasksHandler } from './application/commands/reassign-user-tasks.handler';
+import { ResourceCommandReader } from './application/ports/resource-command-reader.port';
+import { MongoResourceCommandReader } from './infrastructure/persistence/mongoose/resource-command.reader';
 import { TaskCommentPersistenceRepository } from './infrastructure/persistence/mongoose/task-comment-persistence.entity';
 import { MongoTaskCommentRepository } from './infrastructure/persistence/mongoose/task-comment.repository';
 import { TaskCommentHandler } from './application/comments/task-comment.handler';
@@ -117,6 +124,7 @@ import { TaskAttachmentHandler } from './application/attachments/task-attachment
 import {
   RESOURCE_INTEGRATION_EVENTS,
   TaskCompletedEvent,
+  TaskAssignedEvent,
   taskDueSoonEvent,
 } from './infrastructure/events';
 import {
@@ -259,6 +267,7 @@ export class AppModule {
         }),
         DatabaseModule,
         DatabaseModule.forFeature([
+          { repository: ResourceCommandReceiptPersistenceRepository, collection: 'resource_command_receipts' },
           { repository: ProjectPersistenceRepository, collection: 'projects' },
           { repository: TaskPersistenceRepository, collection: 'tasks' },
           {
@@ -347,8 +356,59 @@ export class AppModule {
         UserEventsController,
         TypeEventsController,
         TaskCommandsController,
+        ResourceCommandsController,
       ],
       providers: [
+        {
+          provide: ResourceCommandReceipts,
+          inject: [getDatabaseConnectionToken(), UnitOfWork],
+          useFactory: (connection, uow) => new MongoResourceCommandReceipts(connection, uow),
+        },
+        {
+          provide: ResourceCommandReader,
+          inject: [getDatabaseConnectionToken(), UnitOfWork, ConfigService],
+          useFactory: (connection, uow, config: ConfigService) =>
+            new MongoResourceCommandReader(
+              connection,
+              uow,
+              config.get('USERS_COLLECTION')!,
+              config.get('USERS_ID_FIELD')!,
+            ),
+        },
+        {
+          provide: ReassignUserTasksHandler,
+          inject: [
+            ResourceCommandReader,
+            PROJECT_REPOSITORY,
+            TASK_REPOSITORY,
+            RESOURCE_CLOCK,
+            LIST_VIEW_PROJECTOR,
+            EventBus,
+            UnitOfWork,
+          ],
+          useFactory: (
+            reader,
+            projects,
+            tasks,
+            clock,
+            views,
+            events: EventBus,
+            uow,
+          ) =>
+            new ReassignUserTasksHandler(
+              reader,
+              projects,
+              tasks,
+              clock,
+              views,
+              {
+                publish: async (data) => {
+                  await events.publish(new TaskAssignedEvent(data));
+                },
+              },
+              uow,
+            ),
+        },
         {
           provide: TaskCommentHandler,
           inject: [

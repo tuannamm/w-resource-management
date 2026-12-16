@@ -1,4 +1,9 @@
 import {
+  RestoreTaskAssigneesResultEvent,
+  ChangeProjectManagerResultEvent,
+  ReassignUserTasksResultEvent,
+} from './resource-command-result.events';
+import {
   TaskCommentAddedEvent,
   TaskCommentEditedEvent,
   TaskCommentDeletedEvent,
@@ -44,6 +49,9 @@ export {
 } from './timesheet-submitted.event';
 
 export const RESOURCE_INTEGRATION_EVENTS = [
+  RestoreTaskAssigneesResultEvent,
+  ChangeProjectManagerResultEvent,
+  ReassignUserTasksResultEvent,
   TaskCommentAddedEvent,
   TaskCommentEditedEvent,
   TaskCommentDeletedEvent,
