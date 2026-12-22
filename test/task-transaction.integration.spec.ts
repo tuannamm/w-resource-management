@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
@@ -11,7 +12,7 @@ import { MongoProjectRepository } from '../src/infrastructure/persistence/mongoo
 import { MongoTaskRepository } from '../src/infrastructure/persistence/mongoose/task.repository';
 
 it('rolls back the task save with the real UnitOfWork when publication fails', async () => {
-  const connection = await createConnection(process.env.W1_MONGO_URI!, {
+  const connection = await createConnection(requireTestEnv('W1_MONGO_URI'), {
     dbName: `task_transaction_${randomUUID()}`,
   }).asPromise();
   try {

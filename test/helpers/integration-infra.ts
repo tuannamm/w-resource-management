@@ -24,6 +24,13 @@ beforeAll(async () => {
       'task-due-soon',
       'task-comment',
       'resource-commands',
+      'task-completion',
+      'notification-fact-events',
+      'dashboard-facts',
+      'senior-manager-membership',
+      'task-review-manager-race',
+      'task-assign-member-race',
+      'timesheet-budget',
     ].some((name) => suite.startsWith(name))
       ? ['mongo', 'rabbitmq']
       : ['mongo'],

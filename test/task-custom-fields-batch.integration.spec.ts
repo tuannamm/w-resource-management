@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -65,7 +66,7 @@ describe('resource.tasks.customFields.batch integration (real Mongo + TCP)', () 
 
   beforeAll(async () => {
     process.env.LOG_ACCESS = 'false';
-    connection = await createConnection(process.env.W1_MONGO_URI!, {
+    connection = await createConnection(requireTestEnv('W1_MONGO_URI'), {
       dbName: `dx_cf_batch_${suffix}`,
       autoIndex: false,
     }).asPromise();

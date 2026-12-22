@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import {
@@ -186,7 +187,7 @@ describe('w-resource-management task.scan_due_soon integration (real Mongo rs0 +
   }
 
   beforeAll(async () => {
-    const mongoUri = new URL(process.env.W1_MONGO_URI!);
+    const mongoUri = new URL(requireTestEnv('W1_MONGO_URI'));
     mongoUri.pathname = `/rm_due_soon_${suffix}`;
     const rabbitUri = process.env.RESOURCE_INTEGRATION_RABBITMQ_URI!;
 

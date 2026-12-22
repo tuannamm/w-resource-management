@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { PROJECT_TYPE_ID, seedTypes } from './helpers/types';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
@@ -56,11 +57,10 @@ describe('SM cannot join projects integration (real w-resource-management + stub
   let commandBus: CommandBus;
 
   beforeAll(async () => {
-    const mongoUri = new URL(process.env.W1_MONGO_URI!);
+    const mongoUri = new URL(requireTestEnv('W1_MONGO_URI'));
     mongoUri.pathname = `/sm_join_guard_${suffix}`;
     const rabbitUri =
-      process.env.RESOURCE_INTEGRATION_RABBITMQ_URI ??
-      'amqp://guest:guest@127.0.0.1:5672';
+      requireTestEnv('RESOURCE_INTEGRATION_RABBITMQ_URI');
 
     @Controller()
     class StubAuthorizationController {

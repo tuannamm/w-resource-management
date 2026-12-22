@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
@@ -71,7 +72,7 @@ const task = (id: string, number: number, idempotencyKey?: string): Task =>
 
 beforeAll(async () => {
   connection = await createConnection(
-    process.env.W1_MONGO_URI ?? 'mongodb://127.0.0.1:27028/resource_w1_test',
+    requireTestEnv('W1_MONGO_URI'),
     // Same as DatabaseModule: no automatic index builds. Indexes come from the test fixture; services create none.
     { autoIndex: false },
   ).asPromise();

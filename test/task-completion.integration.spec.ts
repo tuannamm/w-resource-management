@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import { Task } from '../src/domain/task/task';
 import { Project } from '../src/domain/project/project';
@@ -44,12 +45,12 @@ const originalEnv = {
 };
 
 beforeAll(async () => {
-  const uri = new URL(process.env.W1_MONGO_URI!);
+  const uri = new URL(requireTestEnv('W1_MONGO_URI'));
   uri.pathname = `/event_rollback_${randomUUID().replaceAll('-', '')}`;
   Object.assign(process.env, {
     MONGODB_URI: uri.toString(),
     SERVICE_NAME: 'w-resource-management',
-    RABBITMQ_URI: 'amqp://guest:guest@127.0.0.1:5672',
+    RABBITMQ_URI: requireTestEnv('RESOURCE_INTEGRATION_RABBITMQ_URI'),
     RABBITMQ_QUEUE: 'event-rollback',
   });
   testingModule = await Test.createTestingModule({

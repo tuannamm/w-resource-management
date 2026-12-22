@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { PROJECT_TYPE_ID, TASK_TYPE_ID, seedTypes } from './helpers/types';
 import { Task } from '../src/domain/task/task';
 import 'reflect-metadata';
@@ -173,7 +174,7 @@ describe('RV2 list views integration (real Mongo rs0 + RabbitMQ)', () => {
   }
 
   beforeAll(async () => {
-    const mongoUri = new URL(process.env.W1_MONGO_URI!);
+    const mongoUri = new URL(requireTestEnv('W1_MONGO_URI'));
     mongoUri.pathname = `/rv2_list_views_${suffix}`;
     const rabbitUri = process.env.RESOURCE_INTEGRATION_RABBITMQ_URI!;
     const registry = await startFakeRegistry();

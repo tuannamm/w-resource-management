@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { Test, type TestingModule } from '@nestjs/testing';
@@ -42,7 +43,7 @@ const env = {
 };
 beforeAll(async () => {
   Object.assign(process.env, {
-    MONGODB_URI: process.env.W1_MONGO_URI,
+    MONGODB_URI: requireTestEnv('W1_MONGO_URI'),
     SERVICE_NAME: 'w-resource-management',
     RABBITMQ_URI: process.env.RESOURCE_INTEGRATION_RABBITMQ_URI,
     RABBITMQ_QUEUE: 'comments-' + randomUUID(),

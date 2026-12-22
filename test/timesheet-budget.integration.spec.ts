@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import { TimeEntry } from '../src/domain/time-tracking/time-tracking';
 import { BudgetReservation } from '../src/domain/time-tracking/time-tracking';
@@ -145,7 +146,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
       .findOne({ _id: id as never }))!;
 
   beforeAll(async () => {
-    connection = await createConnection(process.env.TIME_TRACKING_MONGO_URI!, {
+    connection = await createConnection(requireTestEnv('TIME_TRACKING_MONGO_URI'), {
       dbName: `bt1_${randomUUID()}`,
       autoIndex: false, // same as DatabaseModule
     }).asPromise();
@@ -1533,7 +1534,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
 
     it('B4/B5: startup creates unique project/week index on clean database so two projects can submit same week', async () => {
       const dbName = `bt6_upgrade_${randomUUID().replaceAll('-', '')}`;
-      const mongoUri = new URL(process.env.TIME_TRACKING_MONGO_URI!);
+      const mongoUri = new URL(requireTestEnv('TIME_TRACKING_MONGO_URI'));
       mongoUri.pathname = `/${dbName}`;
       const seedConn = await createConnection(mongoUri.toString(), {
         autoIndex: false,
@@ -1593,8 +1594,7 @@ describe('timesheet + budget on real Mongo (replica set)', () => {
           REGISTRY_URL: `http://127.0.0.1:${registryServerNode.port}`,
           MONGODB_URI: mongoUri.toString(),
           RABBITMQ_URI:
-            process.env.RESOURCE_INTEGRATION_RABBITMQ_URI ??
-            'amqp://guest:guest@127.0.0.1:5672',
+            requireTestEnv('RESOURCE_INTEGRATION_RABBITMQ_URI'),
           RABBITMQ_QUEUE: `bt6-upg-${suffix}`,
           RABBITMQ_EXCHANGE: `pm.events.bt6upg.${suffix}`,
         };

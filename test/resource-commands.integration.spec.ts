@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import {
@@ -89,7 +90,7 @@ describe('resource commands (real Mongo replica set and RabbitMQ)', () => {
   let outbox: Collection;
   let inbox: Collection;
   beforeAll(async () => {
-    const mongoUri = new URL(process.env.W1_MONGO_URI!);
+    const mongoUri = new URL(requireTestEnv('W1_MONGO_URI'));
     mongoUri.pathname = `/rm1_approval_flow_${suffix}`;
     const rabbitUri = process.env.RESOURCE_INTEGRATION_RABBITMQ_URI!;
 

@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import { TASK_TYPE_ID } from './helpers/types';
 import 'reflect-metadata';
@@ -194,7 +195,7 @@ describe('project submission and settlement on real Mongo', () => {
       note,
     });
   beforeAll(async () => {
-    connection = await createConnection(process.env.TIME_TRACKING_MONGO_URI!, {
+    connection = await createConnection(requireTestEnv('TIME_TRACKING_MONGO_URI'), {
       dbName: `ps1_${randomUUID()}`,
       autoIndex: false,
     }).asPromise();

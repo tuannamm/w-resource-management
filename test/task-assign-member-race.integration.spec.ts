@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import { TASK_TYPE_ID } from './helpers/types';
 import { Task } from '../src/domain/task/task';
@@ -55,14 +56,13 @@ describe('SF2 regression: concurrent remove-member vs assign-task / create-task 
   };
 
   beforeAll(async () => {
-    const uri = new URL(process.env.W1_MONGO_URI!);
+    const uri = new URL(requireTestEnv('W1_MONGO_URI'));
     uri.pathname = `/sf2_assign_member_race_${randomUUID().replaceAll('-', '')}`;
     Object.assign(process.env, {
       MONGODB_URI: uri.toString(),
       SERVICE_NAME: 'w-resource-management',
       RABBITMQ_URI:
-        process.env.RESOURCE_INTEGRATION_RABBITMQ_URI ??
-        'amqp://guest:guest@127.0.0.1:5672',
+        requireTestEnv('RESOURCE_INTEGRATION_RABBITMQ_URI'),
       RABBITMQ_QUEUE: `sf2-assign-race-${randomUUID().slice(0, 8)}`,
     });
 

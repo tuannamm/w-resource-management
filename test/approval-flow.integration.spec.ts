@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { PROJECT_TYPE_ID, TASK_TYPE_ID, seedTypes } from './helpers/types';
 import { Project } from '../src/domain/project/project';
 import 'reflect-metadata';
@@ -159,7 +160,7 @@ describe('w-resource-management approval flow integration (real Mongo rs0 + Rabb
   }
 
   beforeAll(async () => {
-    const mongoUri = new URL(process.env.W1_MONGO_URI!);
+    const mongoUri = new URL(requireTestEnv('W1_MONGO_URI'));
     mongoUri.pathname = `/rm1_approval_flow_${suffix}`;
     const rabbitUri = process.env.RESOURCE_INTEGRATION_RABBITMQ_URI!;
 

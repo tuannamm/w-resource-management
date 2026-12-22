@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import { randomUUID } from 'node:crypto';
 import { createServer as createHttpServer, type Server } from 'node:http';
@@ -68,7 +69,7 @@ describe('type catalogs (real Mongo rs0 + RabbitMQ)', () => {
   let uow: UnitOfWork;
 
   beforeAll(async () => {
-    const mongoUri = new URL(process.env.W1_MONGO_URI!);
+    const mongoUri = new URL(requireTestEnv('W1_MONGO_URI'));
     mongoUri.pathname = `/types_${suffix}`;
     registry = createHttpServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'application/json' });

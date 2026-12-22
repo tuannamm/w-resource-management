@@ -1,3 +1,4 @@
+import { requireTestEnv } from '@lib-infrastructure/jest-preset/test-infra';
 import { createResourceTestIndexes } from './index-specs';
 import { PROJECT_TYPE_ID, TASK_TYPE_ID } from './helpers/types';
 import 'reflect-metadata';
@@ -156,12 +157,12 @@ let settlement: ProjectSettlementHandler;
 let approvalStatus: 'rejected' | 'pending' = 'rejected';
 
 beforeAll(async () => {
-  const uri = new URL(process.env.W1_MONGO_URI!);
+  const uri = new URL(requireTestEnv('W1_MONGO_URI'));
   uri.pathname = `/dashboard_facts_${randomUUID().replaceAll('-', '')}`;
   Object.assign(process.env, {
     MONGODB_URI: uri.toString(),
     SERVICE_NAME: 'w-resource-management',
-    RABBITMQ_URI: 'amqp://guest:guest@127.0.0.1:5672',
+    RABBITMQ_URI: requireTestEnv('RESOURCE_INTEGRATION_RABBITMQ_URI'),
     RABBITMQ_QUEUE: 'dashboard-facts-it',
   });
   testing = await Test.createTestingModule({
